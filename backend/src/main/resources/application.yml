@@ -1,0 +1,82 @@
+server:
+  port: ${CRM_PORT:8092}
+  shutdown: graceful
+
+spring:
+  application:
+    name: crm-backend
+  datasource:
+    url: ${CRM_DB_URL:jdbc:postgresql://127.0.0.1:5433/crm}
+    username: ${CRM_DB_USER:crm}
+    password: ${CRM_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 8
+      minimum-idle: 2
+      connection-timeout: 10000
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+  servlet:
+    multipart:
+      # 代码包上传：单文件 200MB，整请求 600MB（文件夹上传会一次送很多文件）
+      max-file-size: 200MB
+      max-request-size: 600MB
+  jackson:
+    default-property-inclusion: non_null
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+      logic-delete-field: deleted
+
+crm:
+  cors:
+    # 额外允许的来源，逗号分隔；支持通配符
+    # 本机与局域网已在代码里默认允许；公网域名/隧道地址通过环境变量追加
+    extra-origins: ${CRM_CORS_EXTRA_ORIGINS:}
+  jwt:
+    secret: ${CRM_JWT_SECRET:}
+    ttl-hours: ${CRM_JWT_TTL_HOURS:12}
+  security:
+    # 仓库凭据（PAT / SSH 私钥）的加密密钥。
+    # 未配置时退回 jwt.secret，但那样「轮换 JWT 密钥」会同时作废已存凭据，生产应显式配置。
+    secret-key: ${CRM_SECRET_KEY:}
+  code:
+    # 可选：GitHub 直连慢/不稳时给 git 子进程挂代理（实测本机直连约 65KB/s）
+    # 例：CRM_CODE_GIT_PROXY=http://127.0.0.1:7890
+    git-proxy: ${CRM_CODE_GIT_PROXY:}
+    scheduler:
+      enabled: ${CRM_CODE_SCHEDULER:true}
+      # 扫描间隔：多久查一次「哪些仓库到点了该拉」
+      scan-seconds: ${CRM_CODE_SCAN_SECONDS:1800}
+      # 单轮最多处理几个仓库，避免一次占满
+      batch-size: ${CRM_CODE_BATCH:3}
+  storage:
+    root: ${CRM_STORAGE_ROOT:/opt/crm/storage}
+  capture:
+    # 自动截图用的无头浏览器：本机实测 ego lite（Chromium 内核）支持 --headless --screenshot
+    browser: ${CRM_CAPTURE_BROWSER:/Applications/ego lite.app/Contents/MacOS/ego lite}
+    timeout-seconds: ${CRM_CAPTURE_TIMEOUT:40}
+  ai:
+    base-url: ${CRM_AI_BASE_URL:}
+    api-key: ${CRM_AI_API_KEY:}
+    model: ${CRM_AI_MODEL:qwen-plus}
+    timeout-seconds: ${CRM_AI_TIMEOUT:120}
+    # Agent 开发资料的一键落盘目录：写入 <dir>/<skill-name>/SKILL.md 与 snippets/
+    # DSH 用 ~/.dsh/skills；Claude Code 可设成 ~/.claude/skills
+    skills-dir: ${CRM_AGENT_SKILLS_DIR:${user.home}/.dsh/skills}
+  bootstrap:
+    admin-username: ${CRM_ADMIN_USER:admin}
+    admin-password: ${CRM_ADMIN_PASSWORD:}
+    admin-display-name: ${CRM_ADMIN_NAME:管理员}
+
+logging:
+  level:
+    root: INFO
+    com.crm: INFO
+  file:
+    name: ${CRM_LOG_FILE:/opt/crm/logs/crm-backend.log}
