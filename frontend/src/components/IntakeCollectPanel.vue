@@ -6,6 +6,7 @@ import { useVoiceInput } from '@/composables/useVoiceInput'
 
 const props = defineProps({
   clientId: { type: Number, required: true },
+  clientName: { type: String, default: '' },
   projectId: { type: Number, default: null },
   projects: { type: Array, default: () => [] },
   capabilities: {
@@ -36,6 +37,7 @@ const TYPES = [
 
 const records = ref([])
 const loadingList = ref(false)
+const historyOpen = ref(false)
 const activeId = ref(null)
 const form = ref(emptyForm())
 const attachments = ref([])
@@ -44,6 +46,10 @@ const analyzing = ref(false)
 const uploadingFile = ref(false)
 const transcribing = ref(false)
 const committing = ref(false)
+
+// 渐进式披露：默认保持单一核心输入画布，按需展开语音区与销售补充区
+const voiceExpanded = ref(false)
+const extraExpanded = ref(false)
 
 const docInput = ref(null)
 const audioInput = ref(null)
@@ -75,6 +81,18 @@ function emptyForm() {
 
 const totalChars = computed(() =>
   (form.value.rawText || '').length + (form.value.voiceText || '').length + (form.value.extraNotes || '').length
+)
+
+const showVoiceArea = computed(() =>
+  voiceExpanded.value ||
+  voice.listening.value ||
+  voice.recording.value ||
+  transcribing.value ||
+  Boolean(form.value.voiceText && form.value.voiceText.trim())
+)
+
+const showExtraArea = computed(() =>
+  extraExpanded.value || Boolean(form.value.extraNotes && form.value.extraNotes.trim())
 )
 
 watch(
@@ -110,6 +128,8 @@ function resetToNew() {
   activeId.value = null
   form.value = emptyForm()
   attachments.value = []
+  voiceExpanded.value = false
+  extraExpanded.value = false
   analysisSummary.value = ''
   problemPoints.value = []
   candidates.value = []
@@ -130,12 +150,15 @@ function openRecord(rec) {
     extraNotes: rec.extraNotes || '',
     status: rec.status || 'DRAFT'
   }
+  voiceExpanded.value = Boolean(rec.voiceText && rec.voiceText.trim())
+  extraExpanded.value = Boolean(rec.extraNotes && rec.extraNotes.trim())
   try {
     attachments.value = rec.attachmentsJson ? JSON.parse(rec.attachmentsJson) : []
   } catch {
     attachments.value = []
   }
   applyAnalysisJson(rec.analysisJson, rec.aiSummary)
+  historyOpen.value = false
 }
 
 function applyAnalysisJson(rawJson, fallbackSummary = '') {
@@ -165,7 +188,6 @@ function applyAnalysisJson(rawJson, fallbackSummary = '') {
     nextTick(() => {
       if (!candTable.value) return
       candidates.value.forEach((row) => {
-        // 默认选中非重复项，避免重复导入
         candTable.value.toggleRowSelection(row, !row.duplicate)
       })
     })
@@ -249,6 +271,7 @@ async function onDocFileChange(e) {
 
 // ===== 语音实时听写 / 麦克风录音转写 / 上传录音文件 =====
 function toggleDictation() {
+  voiceExpanded.value = true
   if (voice.listening.value) {
     voice.stopDictation()
     return
@@ -263,6 +286,7 @@ function toggleDictation() {
 }
 
 async function toggleRecording() {
+  voiceExpanded.value = true
   if (voice.recording.value) {
     const file = await voice.stopRecording()
     if (file) await uploadAndTranscribe(file)
@@ -271,10 +295,22 @@ async function toggleRecording() {
   await voice.startRecording((msg) => ElMessage.warning(msg))
 }
 
+function handleVoiceMenu(cmd) {
+  if (cmd === 'record') {
+    toggleRecording()
+  } else if (cmd === 'upload') {
+    voiceExpanded.value = true
+    audioInput.value?.click()
+  } else if (cmd === 'toggle') {
+    voiceExpanded.value = !voiceExpanded.value
+  }
+}
+
 async function onAudioFileChange(e) {
   const file = e.target.files?.[0]
   e.target.value = ''
   if (!file) return
+  voiceExpanded.value = true
   await uploadAndTranscribe(file)
 }
 
@@ -288,7 +324,7 @@ async function uploadAndTranscribe(file) {
       form.value.voiceText = cur
         ? `${cur}\n【录音：${file.name}】${res.text}`
         : `【录音：${file.name}】${res.text}`
-      ElMessage.success('语音转写完成，已追加到语音补充框')
+      ElMessage.success('语音转写完成，已追加到语音补充区')
     } else if (res.warning) {
       ElMessage.warning(res.warning)
     }
@@ -306,7 +342,7 @@ function removeAttachment(idx) {
 // ===== AI 分析问题点与需求 =====
 async function runAnalyze() {
   if (totalChars.value === 0) {
-    ElMessage.warning('请先在收集框输入客户交流信息、上传文档或补充语音/文字')
+    ElMessage.warning('请先粘贴客户交流信息、上传文档或补充语音/文字')
     return
   }
   analyzing.value = true
@@ -386,6 +422,10 @@ function statusLabel(s) {
   return { DRAFT: '草稿', ANALYZED: '已分析', IMPORTED: '已入库' }[s] || s
 }
 
+function channelLabel(c) {
+  return CHANNELS.find((x) => x.value === c)?.label || '其他'
+}
+
 function severityLabel(s) {
   return { HIGH: '高痛点', MEDIUM: '中痛点', LOW: '一般' }[s] || s
 }
@@ -404,217 +444,291 @@ function fmtTime(v) {
   const p = (n) => String(n).padStart(2, '0')
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
+
+function onComposerKeydown(e) {
+  if (e.isComposing) return
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault()
+    if (props.capabilities.aiEnabled && !analyzing.value) {
+      runAnalyze()
+    }
+  }
+}
 </script>
 
 <template>
   <div class="collect-wrap">
-    <div class="collect-grid">
-      <!-- 左侧：收集框主体 -->
-      <section class="card main-card">
-        <div class="card-head">
-          <div class="head-meta">
-            <h3>交流信息收集框</h3>
-            <span class="pill" :class="'st-' + (form.status || 'draft').toLowerCase()">
-              {{ statusLabel(form.status) }}
-            </span>
-            <span class="dim num">累计 {{ totalChars }} 字</span>
-          </div>
-          <div class="head-actions">
-            <el-button size="small" @click="resetToNew">+ 新建收集记录</el-button>
-          </div>
-        </div>
+    <!-- 单一核心聚焦画布：居中舒展，去除右侧空侧栏与多层嵌套框 -->
+    <form class="composer" aria-labelledby="composer-heading" @submit.prevent="runAnalyze">
+      <h2 id="composer-heading" class="visually-hidden">客户交流信息收集与分析</h2>
 
-        <div class="meta-row">
-          <el-input v-model="form.title" maxlength="200" placeholder="沟通主题（如：12.30 仓库与报价需求拜访纪要）" class="title-input" />
-          <el-select v-model="form.projectId" clearable placeholder="关联项目（可选）" class="proj-select">
-            <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
-          </el-select>
-        </div>
-
-        <div class="channel-row" role="radiogroup" aria-label="沟通来源">
-          <span class="row-label">沟通渠道：</span>
-          <el-radio-group v-model="form.channel" size="small">
-            <el-radio-button v-for="c in CHANNELS" :key="c.value" :value="c.value">
-              {{ c.label }}
-            </el-radio-button>
-          </el-radio-group>
-        </div>
-
-        <!-- 收集区 1：原始交流信息 + 文档上传 -->
-        <div class="block">
-          <div class="block-head">
-            <label for="intake-raw" class="block-title">1. 客户交流信息（粘贴聊天/纪要，或上传文档）</label>
-            <div class="block-tools">
-              <input
-                ref="docInput"
-                type="file"
-                accept=".txt,.md,.csv,.docx,.json,.log,.xml,.pdf"
-                class="visually-hidden"
-                @change="onDocFileChange"
-              />
-              <el-button size="small" :loading="uploadingFile" @click="docInput?.click()">
-                <el-icon><Upload /></el-icon> 上传文档 (.txt / .md / .docx)
-              </el-button>
-            </div>
-          </div>
-          <el-input
-            id="intake-raw"
-            v-model="form.rawText"
-            type="textarea"
-            :rows="6"
-            maxlength="30000"
-            show-word-limit
-            placeholder="把微信聊天记录、会议纪要、客户发来的痛点列表或需求文档内容直接粘贴或上传到这里…"
-          />
-        </div>
-
-        <!-- 收集区 2：语音补充（实时听写 + 麦克风录音转写 + 上传录音文件） -->
-        <div class="block voice-block">
-          <div class="block-head">
-            <label for="intake-voice" class="block-title">2. 语音补充（口述听写 / 录音转文字）</label>
-            <div class="block-tools">
-              <el-button
-                size="small"
-                :type="voice.listening.value ? 'danger' : 'primary'"
-                plain
-                @click="toggleDictation"
-              >
-                <el-icon><Microphone /></el-icon>
-                {{ voice.listening.value ? '停止实时听写' : '麦克风实时转文字' }}
-              </el-button>
-              <el-button
-                size="small"
-                :type="voice.recording.value ? 'danger' : 'default'"
-                :loading="transcribing"
-                @click="toggleRecording"
-              >
-                {{ voice.recording.value ? `停止并转写 (${voice.recordSeconds.value}s)` : '录音上传转写' }}
-              </el-button>
-              <input
-                ref="audioInput"
-                type="file"
-                accept=".mp3,.wav,.m4a,.webm,.ogg,.aac,.flac,.mp4,audio/*"
-                class="visually-hidden"
-                @change="onAudioFileChange"
-              />
-              <el-button size="small" :loading="transcribing" @click="audioInput?.click()">
-                <el-icon><Headset /></el-icon> 上传录音文件
-              </el-button>
-            </div>
-          </div>
-
-          <div v-if="voice.listening.value" class="voice-live" role="status" aria-live="polite">
-            <span class="pulse-dot" />
-            正在实时听写（中文）… {{ voice.interimText.value || '请直接说话' }}
-          </div>
-          <div v-else-if="!voice.isSecureContext" class="voice-tip">
-            当前为 HTTP 非安全上下文，浏览器会限制直接调用麦克风；可直接点击右侧「上传录音文件」（支持手机微信/录音机导出的 mp3/m4a/wav），或通过 HTTPS 访问以开启麦克风听写。
-          </div>
-
-          <el-input
-            id="intake-voice"
-            v-model="form.voiceText"
-            type="textarea"
-            :rows="3"
-            placeholder="实时语音听写或录音转写后的文字会出现在这里，可直接校对修改…"
-          />
-        </div>
-
-        <!-- 收集区 3：销售文字补充 -->
-        <div class="block">
-          <label for="intake-extra" class="block-title">3. 文字补充（销售现场判断、预算线索、隐性诉求与上线周期）</label>
-          <el-input
-            id="intake-extra"
-            v-model="form.extraNotes"
-            type="textarea"
-            :rows="3"
-            placeholder="例如：客户老板最在意月底对账别出错；一期预算控制在 12~15 万，希望下月底能上线试运行…"
-          />
-        </div>
-
-        <!-- 已上传附件 -->
-        <div v-if="attachments.length" class="attach-strip">
-          <span class="dim">已关联附件：</span>
-          <span v-for="(a, i) in attachments" :key="a.storagePath || i" class="attach-chip">
-            <el-icon><component :is="a.kind === 'AUDIO' ? 'Headset' : 'Document'" /></el-icon>
-            {{ a.name }}
-            <span v-if="a.sizeBytes" class="dim">({{ fmtSize(a.sizeBytes) }})</span>
-            <button type="button" class="chip-del" aria-label="移除附件" @click="removeAttachment(i)">×</button>
+      <!-- 顶部轻元信息栏：状态 + 渠道轻切换 + 历史抽屉入口 -->
+      <div class="composer-top">
+        <div class="top-left">
+          <span class="status-tag" :class="'st-' + (form.status || 'draft').toLowerCase()">
+            <span class="status-dot" aria-hidden="true" />
+            {{ statusLabel(form.status) }}
           </span>
-        </div>
 
-        <div class="submit-bar">
-          <span class="dim">
-            <template v-if="capabilities.aiEnabled">当前模型：<b>{{ capabilities.aiModel }}</b></template>
-            <template v-else>AI 尚未配置（需设置 CRM_AI_BASE_URL / CRM_AI_API_KEY）</template>
-          </span>
-          <div class="submit-actions">
-            <el-button :loading="saving" @click="saveDraft(false)">保存草稿</el-button>
-            <el-button
-              type="primary"
-              :loading="analyzing"
-              :disabled="!capabilities.aiEnabled"
-              @click="runAnalyze"
+          <div class="channel-pills" role="radiogroup" aria-label="沟通渠道">
+            <button
+              v-for="c in CHANNELS"
+              :key="c.value"
+              type="button"
+              role="radio"
+              class="ch-pill"
+              :class="{ active: form.channel === c.value }"
+              :aria-checked="form.channel === c.value"
+              @click="form.channel = c.value"
             >
-              <el-icon><MagicStick /></el-icon>
-              {{ analyzing ? '大模型正在拆解问题点与需求…' : 'AI 分析问题点与需求' }}
+              {{ c.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="top-right">
+          <el-button text size="small" class="quiet-btn" @click="historyOpen = true">
+            <el-icon><Clock /></el-icon>
+            历史记录
+            <span v-if="records.length" class="mini-count num">{{ records.length }}</span>
+          </el-button>
+          <el-button text size="small" class="quiet-btn" @click="resetToNew">
+            <el-icon><Plus /></el-icon> 新建
+          </el-button>
+        </div>
+      </div>
+
+      <!-- 文档式无框标题 -->
+      <div class="title-field">
+        <label for="intake-title" class="visually-hidden">沟通主题</label>
+        <input
+          id="intake-title"
+          v-model="form.title"
+          type="text"
+          maxlength="200"
+          class="doc-title-input"
+          placeholder="输入本次交流主题，如：12.30 仓库与报价需求调研纪要"
+        />
+      </div>
+
+      <!-- 唯一视觉主焦点：客户交流正文输入区 -->
+      <div class="primary-canvas">
+        <label for="intake-raw" class="visually-hidden">客户交流信息</label>
+        <textarea
+          id="intake-raw"
+          v-model="form.rawText"
+          maxlength="30000"
+          class="hero-textarea"
+          placeholder="把微信聊天记录、会议纪要、客户痛点或需求文档内容直接粘贴到这里，也可以在下方上传文档或语音口述…"
+          @keydown="onComposerKeydown"
+        />
+      </div>
+
+      <!-- 渐进展开 1：语音听写 / 录音转写区（仅在录音、听写或已有内容时呈现） -->
+      <section v-if="showVoiceArea" class="addon-panel">
+        <div class="addon-head">
+          <label for="intake-voice" class="addon-title">
+            <el-icon><Microphone /></el-icon> 语音听写与转写文本
+          </label>
+          <div class="addon-ops">
+            <el-button
+              v-if="voice.recording.value"
+              size="small"
+              type="danger"
+              :loading="transcribing"
+              @click="toggleRecording"
+            >
+              停止并转写 ({{ voice.recordSeconds.value }}s)
+            </el-button>
+            <el-button
+              v-if="!form.voiceText?.trim() && !voice.listening.value && !voice.recording.value"
+              text
+              size="small"
+              @click="voiceExpanded = false"
+            >
+              收起
             </el-button>
           </div>
         </div>
+
+        <div v-if="voice.listening.value" class="voice-live" role="status" aria-live="polite">
+          <span class="pulse-dot" aria-hidden="true" />
+          <span>正在实时听写（中文）… {{ voice.interimText.value || '请直接说话' }}</span>
+          <button type="button" class="live-stop" @click="toggleDictation">停止</button>
+        </div>
+        <div v-else-if="transcribing" class="voice-live calm" role="status" aria-live="polite">
+          <el-icon class="is-loading"><Loading /></el-icon>
+          <span>正在将音频转写为文字…</span>
+        </div>
+        <p v-else-if="!voice.isSecureContext" class="addon-hint">
+          当前为非 HTTPS 环境，浏览器会限制麦克风实时听写；可直接点下方「音频」→「上传音频文件」转写手机/电脑录音。
+        </p>
+
+        <textarea
+          id="intake-voice"
+          v-model="form.voiceText"
+          rows="3"
+          class="sub-textarea"
+          placeholder="实时听写或录音转写的文字会落在这里，可直接修改校对…"
+        />
       </section>
 
-      <!-- 右侧：历史收集记录 -->
-      <aside class="card side-card">
-        <div class="card-head">
-          <h3>历史收集记录 <span class="num dim">({{ records.length }})</span></h3>
-          <el-button text size="small" @click="loadList">刷新</el-button>
-        </div>
-        <div v-loading="loadingList" class="rec-list">
-          <div
-            v-for="r in records"
-            :key="r.id"
-            class="rec-item"
-            :class="{ active: activeId === r.id }"
-            @click="openRecord(r)"
+      <!-- 渐进展开 2：销售现场判断与补充线索（默认收起，保持页面清爽） -->
+      <section v-if="showExtraArea" class="addon-panel">
+        <div class="addon-head">
+          <label for="intake-extra" class="addon-title">
+            <el-icon><EditPen /></el-icon> 销售补充（预算线索、决策人关注点、上线周期）
+          </label>
+          <el-button
+            v-if="!form.extraNotes?.trim()"
+            text
+            size="small"
+            @click="extraExpanded = false"
           >
-            <div class="rec-top">
-              <span class="rec-title">{{ r.title }}</span>
-              <span class="pill" :class="'st-' + (r.status || 'draft').toLowerCase()">{{ statusLabel(r.status) }}</span>
-            </div>
-            <p v-if="r.aiSummary" class="rec-summary">{{ r.aiSummary }}</p>
-            <div class="rec-foot">
-              <span class="dim num">{{ fmtTime(r.updatedAt) }}</span>
-              <button type="button" class="text-del" @click.stop="removeRecord(r)">删除</button>
-            </div>
-          </div>
-          <el-empty v-if="!records.length && !loadingList" description="暂无收集记录" :image-size="56" />
+            收起
+          </el-button>
         </div>
-      </aside>
-    </div>
+        <textarea
+          id="intake-extra"
+          v-model="form.extraNotes"
+          rows="3"
+          class="sub-textarea"
+          placeholder="例如：客户老板最在意月底对账别出错；一期预算控制在 12–15 万，希望下月底能上线试运行…"
+        />
+      </section>
 
-    <!-- 下方：AI 问题点与开放需求分析结果 -->
-    <section v-if="analysisSummary || problemPoints.length || candidates.length" class="card result-card">
+      <!-- 已关联附件条（有附件才出现） -->
+      <div v-if="attachments.length" class="attach-strip">
+        <span v-for="(a, i) in attachments" :key="a.storagePath || i" class="attach-chip">
+          <el-icon><component :is="a.kind === 'AUDIO' ? 'Headset' : 'Document'" /></el-icon>
+          <span class="chip-name">{{ a.name }}</span>
+          <span v-if="a.sizeBytes" class="dim">{{ fmtSize(a.sizeBytes) }}</span>
+          <button type="button" class="chip-del" aria-label="移除附件" @click="removeAttachment(i)">×</button>
+        </span>
+      </div>
+
+      <!-- 隐藏原生文件选择器（保留可访问性） -->
+      <input
+        ref="docInput"
+        type="file"
+        accept=".txt,.md,.csv,.docx,.json,.log,.xml,.pdf"
+        class="visually-hidden"
+        @change="onDocFileChange"
+      />
+      <input
+        ref="audioInput"
+        type="file"
+        accept=".mp3,.wav,.m4a,.webm,.ogg,.aac,.flac,.mp4,audio/*"
+        class="visually-hidden"
+        @change="onAudioFileChange"
+      />
+
+      <!-- 底部一体化操作坞：左侧工具收纳，右侧唯一高对比主行动按钮 -->
+      <footer class="composer-dock">
+        <div class="dock-tools">
+          <button
+            type="button"
+            class="dock-btn"
+            :disabled="uploadingFile"
+            @click="docInput?.click()"
+          >
+            <el-icon><Upload /></el-icon>
+            <span>{{ uploadingFile ? '提取中…' : '上传文档' }}</span>
+          </button>
+
+          <button
+            type="button"
+            class="dock-btn"
+            :class="{ recording: voice.listening.value }"
+            @click="toggleDictation"
+          >
+            <el-icon><Microphone /></el-icon>
+            <span>{{ voice.listening.value ? '停止听写' : '语音听写' }}</span>
+          </button>
+
+          <el-dropdown trigger="click" @command="handleVoiceMenu">
+            <button type="button" class="dock-btn" :class="{ active: voice.recording.value }">
+              <el-icon><Headset /></el-icon>
+              <span>{{ voice.recording.value ? `录音中 ${voice.recordSeconds.value}s` : '录音 / 音频' }}</span>
+              <el-icon class="caret"><ArrowDown /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="record">
+                  {{ voice.recording.value ? '停止录音并转写' : '麦克风录音后上传转写' }}
+                </el-dropdown-item>
+                <el-dropdown-item command="upload">上传本地录音文件 (.mp3 / .m4a / .wav)</el-dropdown-item>
+                <el-dropdown-item command="toggle" divided>
+                  {{ showVoiceArea ? '收起语音文本框' : '打开语音文本框' }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+
+          <button
+            type="button"
+            class="dock-btn"
+            :class="{ active: showExtraArea }"
+            @click="extraExpanded = !extraExpanded"
+          >
+            <el-icon><EditPen /></el-icon>
+            <span>{{ showExtraArea ? '已展开销售补充' : '销售补充' }}</span>
+          </button>
+        </div>
+
+        <div class="dock-submit">
+          <span class="dock-meta num">
+            <span>{{ totalChars }} 字</span>
+            <template v-if="capabilities.aiEnabled && capabilities.aiModel">
+              <span class="sep" aria-hidden="true">·</span>
+              <span>{{ capabilities.aiModel }}</span>
+            </template>
+            <template v-else-if="!capabilities.aiEnabled">
+              <span class="sep" aria-hidden="true">·</span>
+              <span class="warn-text">AI 未配置</span>
+            </template>
+          </span>
+
+          <el-button type="default" :loading="saving" @click="saveDraft(false)">
+            保存草稿
+          </el-button>
+          <el-button
+            native-type="submit"
+            type="primary"
+            class="primary-cta"
+            :loading="analyzing"
+            :disabled="!capabilities.aiEnabled"
+          >
+            <el-icon><MagicStick /></el-icon>
+            {{ analyzing ? '正在分析…' : 'AI 分析问题点与需求' }}
+          </el-button>
+        </div>
+      </footer>
+    </form>
+
+    <!-- 下方：AI 问题点与开放需求分析结果（分析完成后展开全宽展示表格） -->
+    <section v-if="analysisSummary || problemPoints.length || candidates.length" class="result-surface">
       <div class="result-head">
-        <div>
-          <h3>AI 问题点与开放需求分析结果</h3>
+        <div class="result-title-box">
+          <h3>AI 梳理结果</h3>
           <p v-if="analysisSummary" class="ai-summary">{{ analysisSummary }}</p>
         </div>
         <div class="result-actions">
-          <el-button size="small" @click="addManualCandidate">+ 手动补一条</el-button>
+          <el-button size="small" @click="addManualCandidate">+ 补一条需求</el-button>
           <el-button
             type="primary"
             :loading="committing"
             :disabled="!picked.length"
             @click="commitPicked"
           >
-            归类入库到客户开放需求（{{ picked.length }} 条）
+            归类入库到开放需求（{{ picked.length }} 条）
           </el-button>
         </div>
       </div>
 
       <!-- 问题点卡片 -->
       <div v-if="problemPoints.length" class="problems-wrap">
-        <div class="sub-title">已梳理的客户问题点（{{ problemPoints.length }} 项）</div>
+        <div class="sub-title">核心问题点 <span class="num dim">({{ problemPoints.length }})</span></div>
         <div class="problem-grid">
           <article v-for="p in problemPoints" :key="p.index" class="problem-card">
             <div class="prob-top">
@@ -625,17 +739,18 @@ function fmtTime(v) {
               </span>
             </div>
             <div class="prob-text">{{ p.problem }}</div>
-            <div v-if="p.impact" class="prob-impact">业务影响：{{ p.impact }}</div>
+            <div v-if="p.impact" class="prob-impact">影响：{{ p.impact }}</div>
           </article>
         </div>
       </div>
 
-      <!-- 候选开放需求表格（可改、默认勾选非重复项） -->
+      <!-- 候选开放需求表格 -->
       <div class="cand-wrap">
         <div class="sub-title">
-          建议归类的客户开放需求（{{ candidates.length }} 条
-          <template v-if="duplicateCount"> · 检测到 {{ duplicateCount }} 条可能与已有需求重复，已自动取消默认勾选</template>
-          ）
+          建议归类的开放需求 <span class="num dim">({{ candidates.length }} 条)</span>
+          <span v-if="duplicateCount" class="dup-hint">
+            已识别 {{ duplicateCount }} 条可能重复项并取消默认勾选
+          </span>
         </div>
         <el-table
           ref="candTable"
@@ -711,6 +826,43 @@ function fmtTime(v) {
         </el-table>
       </div>
     </section>
+
+    <!-- 历史收集记录：按需呼出的侧滑抽屉，不长期挤压主画布 -->
+    <el-drawer
+      v-model="historyOpen"
+      :title="`历史收集记录（${records.length}）`"
+      size="min(420px, 92vw)"
+    >
+      <div class="drawer-head-ops">
+        <el-button size="small" type="primary" plain @click="resetToNew(); historyOpen = false">
+          + 新建收集记录
+        </el-button>
+        <el-button text size="small" :loading="loadingList" @click="loadList">刷新</el-button>
+      </div>
+
+      <div v-loading="loadingList" class="rec-list">
+        <div
+          v-for="r in records"
+          :key="r.id"
+          class="rec-item"
+          :class="{ active: activeId === r.id }"
+          @click="openRecord(r)"
+        >
+          <div class="rec-top">
+            <span class="rec-title">{{ r.title }}</span>
+            <span class="status-tag small" :class="'st-' + (r.status || 'draft').toLowerCase()">
+              {{ statusLabel(r.status) }}
+            </span>
+          </div>
+          <p v-if="r.aiSummary" class="rec-summary">{{ r.aiSummary }}</p>
+          <div class="rec-foot">
+            <span class="dim num">{{ channelLabel(r.channel) }} · {{ fmtTime(r.updatedAt) }}</span>
+            <button type="button" class="text-del" @click.stop="removeRecord(r)">删除</button>
+          </div>
+        </div>
+        <el-empty v-if="!records.length && !loadingList" description="暂无历史收集记录" :image-size="60" />
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -718,106 +870,243 @@ function fmtTime(v) {
 .collect-wrap {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 20px;
 }
 
-.collect-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 14px;
-  align-items: start;
+/* 核心收集卡片：与顶部工作台对齐，单一纸面焦点 + 柔和焦点光晕 */
+.composer {
+  inline-size: 100%;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035), 0 8px 24px rgba(15, 23, 42, 0.03);
+  overflow: clip;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
-.card {
-  background: var(--ant-bg-container);
-  border: 1px solid var(--ant-border-secondary);
-  border-radius: var(--radius);
-  padding: 16px;
+.composer:has(.hero-textarea:focus, .doc-title-input:focus) {
+  border-color: rgba(22, 119, 255, 0.36);
+  box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.08), 0 8px 24px rgba(15, 23, 42, 0.04);
 }
 
-.card-head {
+.composer-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.card-head h3 {
-  margin: 0;
-  font-size: 14.5px;
-  font-weight: 600;
-}
-
-.head-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.meta-row {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.title-input {
-  flex: 1;
-}
-
-.proj-select {
-  width: 200px;
-}
-
-.channel-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 14px;
+  gap: 12px;
   flex-wrap: wrap;
+  padding: 13px 24px 11px;
+  border-block-end: 1px solid rgba(15, 23, 42, 0.055);
 }
 
-.row-label {
-  font-size: 12.5px;
+.top-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.top-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.quiet-btn {
   color: var(--ant-text-secondary);
 }
 
-.block {
-  margin-bottom: 14px;
+.quiet-btn:hover {
+  color: var(--ant-text);
 }
 
-.block-head {
+.mini-count {
+  margin-inline-start: 4px;
+  font-size: 11px;
+  background: rgba(15, 23, 42, 0.07);
+  color: var(--ant-text-secondary);
+  border-radius: 10px;
+  padding: 0 6px;
+  line-height: 17px;
+}
+
+/* 状态标签：柔和圆点 + 文字 */
+.status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 9px;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+
+.status-tag.small {
+  font-size: 11.5px;
+  padding: 1px 7px;
+}
+
+.status-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.st-draft {
+  background: #f3f4f6;
+  color: #6b7280;
+}
+
+.st-analyzed {
+  background: #e6f4ff;
+  color: #0958d9;
+}
+
+.st-imported {
+  background: #f6ffed;
+  color: #237804;
+}
+
+/* 渠道轻切换：去掉生硬边框，柔和选中态 */
+.channel-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.ch-pill {
+  border: 0;
+  background: transparent;
+  color: var(--ant-text-tertiary);
+  font-family: inherit;
+  font-size: 12.5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ch-pill:hover {
+  color: var(--ant-text);
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.ch-pill:focus-visible {
+  outline: 2px solid var(--ant-primary);
+  outline-offset: 1px;
+}
+
+.ch-pill.active {
+  background: rgba(22, 119, 255, 0.1);
+  color: var(--ant-primary-active);
+  font-weight: 600;
+}
+
+/* 文档式无框标题 */
+.title-field {
+  padding: 18px 28px 0;
+}
+
+.doc-title-input {
+  inline-size: 100%;
+  border: 0;
+  border-block-end: 1px solid rgba(15, 23, 42, 0.06);
+  background: transparent;
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ant-text);
+  padding: 2px 0 12px;
+  transition: border-color 0.15s ease;
+}
+
+.doc-title-input::placeholder {
+  color: rgba(15, 23, 42, 0.3);
+  font-weight: 500;
+}
+
+.doc-title-input:hover {
+  border-block-end-color: rgba(15, 23, 42, 0.14);
+}
+
+.doc-title-input:focus {
+  outline: none;
+  border-block-end-color: var(--ant-primary);
+}
+
+/* 主输入画布：无嵌套框，直接写在干净纸面上 */
+.primary-canvas {
+  padding: 12px 28px 18px;
+}
+
+.hero-textarea {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 260px;
+  resize: vertical;
+  border: 0;
+  background: transparent;
+  padding: 4px 0;
+  font-family: inherit;
+  font-size: 14.5px;
+  line-height: 1.8;
+  color: var(--ant-text);
+}
+
+.hero-textarea::placeholder {
+  color: rgba(15, 23, 42, 0.36);
+}
+
+.hero-textarea:focus {
+  outline: none;
+}
+
+/* 渐进式附加输入面板：淡灰柔面，无刺眼彩色描边 */
+.addon-panel {
+  margin: 0 28px 16px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 10px;
+}
+
+.addon-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
-  flex-wrap: wrap;
+  margin-block-end: 8px;
 }
 
-.block-title {
-  display: block;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ant-text);
-  margin-bottom: 6px;
-}
-
-.block-head .block-title {
-  margin-bottom: 0;
-}
-
-.block-tools {
-  display: flex;
+.addon-title {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ant-text-secondary);
 }
 
-.voice-block {
-  background: #fafcff;
-  border: 1px solid var(--ant-primary-border);
-  border-radius: var(--radius);
-  padding: 12px;
+.addon-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.addon-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #8c5a00;
+  background: #fffbe6;
+  border-radius: 6px;
+  padding: 6px 10px;
 }
 
 .voice-live {
@@ -827,17 +1116,34 @@ function fmtTime(v) {
   font-size: 12.5px;
   color: #cf1322;
   background: #fff2f0;
-  border: 1px solid #ffccc7;
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 6px 10px;
-  margin-bottom: 8px;
+  margin-block-end: 8px;
+}
+
+.voice-live.calm {
+  color: var(--ant-primary-active);
+  background: var(--ant-primary-bg);
+}
+
+.live-stop {
+  margin-inline-start: auto;
+  border: 0;
+  background: rgba(207, 19, 34, 0.12);
+  color: #cf1322;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 4px;
+  cursor: pointer;
 }
 
 .pulse-dot {
-  width: 8px;
-  height: 8px;
+  inline-size: 8px;
+  block-size: 8px;
   border-radius: 50%;
   background: #ff4d4f;
+  flex: none;
   animation: pulse 1.2s infinite;
 }
 
@@ -846,36 +1152,51 @@ function fmtTime(v) {
   50% { opacity: 0.4; transform: scale(0.8); }
 }
 
-.voice-tip {
-  font-size: 12px;
-  color: #ad6800;
-  background: var(--ant-warning-bg);
-  border: 1px solid var(--ant-warning-border);
-  border-radius: 4px;
-  padding: 6px 10px;
-  margin-bottom: 8px;
+.sub-textarea {
+  display: block;
+  inline-size: 100%;
+  resize: vertical;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ant-text);
 }
 
+.sub-textarea:focus {
+  outline: none;
+  border-color: rgba(22, 119, 255, 0.55);
+  box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.1);
+}
+
+/* 附件条 */
 .attach-strip {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
-  padding: 8px 10px;
-  background: #fafafa;
-  border-radius: var(--radius-sm);
+  padding: 0 28px 16px;
 }
 
 .attach-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   font-size: 12px;
-  background: #fff;
-  border: 1px solid var(--ant-border);
-  border-radius: 14px;
-  padding: 2px 9px;
+  color: var(--ant-text-secondary);
+  background: #f3f4f6;
+  border-radius: 16px;
+  padding: 3px 10px;
+}
+
+.chip-name {
+  max-inline-size: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chip-del {
@@ -892,81 +1213,307 @@ function fmtTime(v) {
   color: var(--ant-error);
 }
 
-.submit-bar {
+/* 底部一体化操作坞 */
+.composer-dock {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 24px;
+  background: #fafbfc;
+  border-block-start: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.dock-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ant-text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.dock-btn:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.055);
+  color: var(--ant-text);
+}
+
+.dock-btn:focus-visible {
+  outline: 2px solid var(--ant-primary);
+  outline-offset: 1px;
+}
+
+.dock-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dock-btn.active {
+  background: rgba(22, 119, 255, 0.1);
+  color: var(--ant-primary-active);
+}
+
+.dock-btn.recording {
+  background: #fff2f0;
+  color: #cf1322;
+  border-color: #ffccc7;
+}
+
+.dock-btn .caret {
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+.dock-submit {
+  display: flex;
+  align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  padding-top: 10px;
-  border-top: 1px solid var(--ant-border-secondary);
+  margin-inline-start: auto;
 }
 
-.submit-actions {
+.dock-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ant-text-tertiary);
+}
+
+.dock-meta .sep {
+  opacity: 0.45;
+}
+
+.warn-text {
+  color: #ad6800;
+}
+
+.primary-cta {
+  font-weight: 600;
+  padding-inline: 18px;
+}
+
+/* 下方 AI 分析结果区 */
+.result-surface {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 14px;
+  padding: 20px 24px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.03);
+}
+
+.result-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-block-end: 18px;
+}
+
+.result-title-box {
+  flex: 1;
+  min-inline-size: 240px;
+}
+
+.result-head h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.ai-summary {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ant-text-secondary);
+}
+
+.result-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
-.side-card {
-  max-height: 690px;
+.sub-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ant-text);
+  margin-block-end: 10px;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dup-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: #ad6800;
+}
+
+.problems-wrap {
+  margin-block-end: 20px;
+}
+
+.problem-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.problem-card {
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #f9fafb;
+}
+
+.prob-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block-end: 6px;
+}
+
+.prob-num {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ant-text-tertiary);
+}
+
+.cat-pill {
+  font-size: 11.5px;
+  background: #e6f4ff;
+  color: #0958d9;
+  border-radius: 4px;
+  padding: 0 6px;
+  line-height: 19px;
+}
+
+.sev {
+  margin-inline-start: auto;
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 4px;
+  line-height: 18px;
+}
+
+.sev-high { background: #fff2f0; color: #a8071a; }
+.sev-medium { background: #fffbe6; color: #ad6800; }
+.sev-low { background: #f3f4f6; color: var(--ant-text-tertiary); }
+
+.prob-text {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ant-text);
+  line-height: 1.5;
+}
+
+.prob-impact {
+  margin-block-start: 4px;
+  font-size: 12px;
+  color: var(--ant-text-tertiary);
+}
+
+.cand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dup-tag {
+  flex: none;
+  font-size: 11px;
+  color: #ad6800;
+  background: #fffbe6;
+  border-radius: 4px;
+  padding: 0 5px;
+  line-height: 20px;
+}
+
+.mt-6 {
+  margin-block-start: 6px;
+}
+
+/* 历史抽屉 */
+.drawer-head-ops {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-block-end: 14px;
 }
 
 .rec-list {
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overscroll-behavior: contain;
 }
 
 .rec-item {
-  border: 1px solid var(--ant-border-secondary);
-  border-radius: var(--radius-sm);
-  padding: 9px 10px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 10px;
+  padding: 11px 13px;
   cursor: pointer;
-  transition: border-color 0.12s ease, background 0.12s ease;
+  background: #ffffff;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
 .rec-item:hover {
-  border-color: var(--ant-primary-border);
+  border-color: rgba(22, 119, 255, 0.35);
   background: #fafcff;
 }
 
 .rec-item.active {
   border-color: var(--ant-primary);
-  background: var(--ant-primary-bg);
+  background: #f0f7ff;
 }
 
 .rec-top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
 }
 
 .rec-title {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--ant-text);
-  line-height: 1.35;
+  line-height: 1.4;
 }
 
 .rec-summary {
-  margin: 4px 0 0;
-  font-size: 12px;
+  margin: 5px 0 0;
+  font-size: 12.5px;
   color: var(--ant-text-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-  overflow: hidden;
+  line-clamp: 2;
+  overflow: clip;
 }
 
 .rec-foot {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 6px;
+  margin-block-start: 8px;
 }
 
 .text-del {
@@ -979,170 +1526,6 @@ function fmtTime(v) {
 
 .text-del:hover {
   color: var(--ant-error);
-}
-
-.result-card {
-  border-color: var(--ant-primary-border);
-}
-
-.result-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-.result-head h3 {
-  margin: 0;
-  font-size: 15px;
-}
-
-.ai-summary {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: var(--ant-primary-active);
-  background: var(--ant-primary-bg);
-  border-radius: var(--radius-sm);
-  padding: 6px 10px;
-}
-
-.result-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.sub-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ant-text);
-  margin-bottom: 10px;
-}
-
-.problems-wrap {
-  margin-bottom: 16px;
-}
-
-.problem-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 10px;
-}
-
-.problem-card {
-  border: 1px solid var(--ant-border-secondary);
-  border-radius: var(--radius-sm);
-  padding: 10px 12px;
-  background: #fafafa;
-}
-
-.prob-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.prob-num {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--ant-text-secondary);
-}
-
-.cat-pill {
-  font-size: 11.5px;
-  background: var(--ant-primary-bg);
-  color: var(--ant-primary-active);
-  border-radius: 4px;
-  padding: 0 6px;
-  line-height: 19px;
-}
-
-.sev {
-  margin-left: auto;
-  font-size: 11px;
-  padding: 0 6px;
-  border-radius: 4px;
-  line-height: 18px;
-}
-
-.sev-high {
-  background: var(--ant-error-bg);
-  color: #a8071a;
-  border: 1px solid var(--ant-error-border);
-}
-
-.sev-medium {
-  background: var(--ant-warning-bg);
-  color: #ad6800;
-  border: 1px solid var(--ant-warning-border);
-}
-
-.sev-low {
-  background: #f5f5f5;
-  color: var(--ant-text-tertiary);
-}
-
-.prob-text {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ant-text);
-}
-
-.prob-impact {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--ant-text-tertiary);
-}
-
-.cand-title-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.dup-tag {
-  flex: 0 0 auto;
-  font-size: 11px;
-  color: #ad6800;
-  background: var(--ant-warning-bg);
-  border: 1px solid var(--ant-warning-border);
-  border-radius: 4px;
-  padding: 0 5px;
-  line-height: 20px;
-}
-
-.mt-6 {
-  margin-top: 6px;
-}
-
-.pill {
-  display: inline-block;
-  font-size: 11.5px;
-  line-height: 19px;
-  padding: 0 7px;
-  border-radius: 4px;
-  border: 1px solid transparent;
-  white-space: nowrap;
-}
-
-.st-draft {
-  background: #fafafa;
-  color: var(--ant-text-secondary);
-  border-color: var(--ant-border);
-}
-
-.st-analyzed {
-  background: var(--ant-primary-bg);
-  color: var(--ant-primary-active);
-  border-color: var(--ant-primary-border);
-}
-
-.st-imported {
-  background: var(--ant-success-bg);
-  color: #237804;
-  border-color: var(--ant-success-border);
 }
 
 .dim {
@@ -1162,15 +1545,19 @@ function fmtTime(v) {
   white-space: nowrap;
 }
 
-@media (max-width: 1024px) {
-  .collect-grid {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 768px) {
+  .composer-top,
+  .title-field,
+  .primary-canvas,
+  .composer-dock {
+    padding-inline: 14px;
   }
-  .meta-row {
-    flex-direction: column;
+  .addon-panel {
+    margin-inline: 14px;
   }
-  .proj-select {
-    width: 100%;
+  .dock-submit {
+    inline-size: 100%;
+    justify-content: flex-end;
   }
 }
 </style>

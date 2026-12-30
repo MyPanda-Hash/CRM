@@ -288,16 +288,16 @@ onMounted(init)
 
 <template>
   <div class="workbench" v-loading="loadingClients">
-    <!-- 顶部客户与流程导航 -->
-    <header class="card context-bar">
-      <div class="ctx-left">
-        <div class="ctx-picker">
-          <label for="wb-client" class="ctx-label">当前客户</label>
+    <!-- 顶部上下文栏：无外框卡片堆叠，突出「当前客户」这一核心锚点 -->
+    <header class="wb-header">
+      <div class="wb-identity">
+        <div class="client-switcher">
+          <label for="wb-client" class="visually-hidden">选择当前客户</label>
           <el-select
             id="wb-client"
             v-model="selectedClientId"
             filterable
-            placeholder="请选择要收集需求的客户"
+            placeholder="请选择客户"
             class="client-select"
           >
             <el-option
@@ -307,10 +307,10 @@ onMounted(init)
               :value="c.id"
             />
           </el-select>
-        </div>
-        <div v-if="selectedClientId" class="ctx-picker">
-          <label for="wb-proj" class="ctx-label">所属项目</label>
+
+          <label v-if="selectedClientId && projects.length" for="wb-proj" class="visually-hidden">筛选所属项目</label>
           <el-select
+            v-if="selectedClientId && projects.length"
             id="wb-proj"
             v-model="selectedProjectId"
             clearable
@@ -320,18 +320,30 @@ onMounted(init)
             <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
         </div>
+
+        <div v-if="currentClient" class="wb-metrics">
+          <span>开放需求 <strong class="num">{{ openRequirements.length }}</strong> 条</span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span>预估 <strong class="num">{{ totalOpenDays }}</strong> 人日</span>
+          <template v-if="proposalCount">
+            <span class="sep" aria-hidden="true">·</span>
+            <span>方案 <strong class="num">{{ proposalCount }}</strong> 版</span>
+          </template>
+        </div>
       </div>
 
-      <div class="ctx-right">
-        <template v-if="currentClient">
-          <span class="ctx-stat">开放需求 <b class="num">{{ openRequirements.length }}</b> 条</span>
-          <span class="ctx-stat">预估 <b class="num">{{ totalOpenDays }}</b> 人日</span>
-          <el-button size="small" @click="router.push(`/clients/${currentClient.id}`)">
-            查看客户详情 →
-          </el-button>
-        </template>
-        <el-button size="small" type="primary" plain @click="templateDrawerOpen = true">
-          <el-icon><Setting /></el-icon> 方案模板管理
+      <div class="wb-actions">
+        <el-button
+          v-if="currentClient"
+          text
+          size="small"
+          class="ghost-link"
+          @click="router.push(`/clients/${currentClient.id}`)"
+        >
+          客户详情 <el-icon class="el-icon--right"><ArrowRight /></el-icon>
+        </el-button>
+        <el-button size="small" plain @click="templateDrawerOpen = true">
+          <el-icon><Setting /></el-icon> 方案模板
         </el-button>
       </div>
     </header>
@@ -339,48 +351,45 @@ onMounted(init)
     <el-empty v-if="!selectedClientId && !loadingClients" description="暂无可用客户，请先新建客户或联系管理员授权" />
 
     <template v-if="selectedClientId">
-      <!-- 三步闭环进度切换条 -->
-      <nav aria-label="售前需求与方案工作流" class="step-nav">
+      <!-- 精简三步流程切换条：单行清晰，去冗余副标题噪音 -->
+      <nav aria-label="售前需求与方案工作流" class="step-track">
         <button
           type="button"
-          class="step-tab"
+          class="step-item"
           :class="{ active: step === 'collect' }"
           :aria-current="step === 'collect' ? 'step' : undefined"
           @click="step = 'collect'"
         >
-          <span class="step-num">1</span>
-          <div class="step-text">
-            <strong>问题与需求收集</strong>
-            <span>上传沟通记录 · 语音/文字补充 · AI 拆解归类</span>
-          </div>
+          <span class="step-index num">01</span>
+          <span class="step-label">收集与分析</span>
         </button>
+
+        <span class="step-divider" aria-hidden="true" />
 
         <button
           type="button"
-          class="step-tab"
+          class="step-item"
           :class="{ active: step === 'open' }"
           :aria-current="step === 'open' ? 'step' : undefined"
           @click="step = 'open'"
         >
-          <span class="step-num">2</span>
-          <div class="step-text">
-            <strong>开放需求池 & AI 深化 <em class="count-badge num">{{ openRequirements.length }}</em></strong>
-            <span>按分类排列 · 点击修正 · AI 提问深化问题点</span>
-          </div>
+          <span class="step-index num">02</span>
+          <span class="step-label">开放需求池</span>
+          <span v-if="openRequirements.length" class="step-count num">{{ openRequirements.length }}</span>
         </button>
+
+        <span class="step-divider" aria-hidden="true" />
 
         <button
           type="button"
-          class="step-tab"
+          class="step-item"
           :class="{ active: step === 'proposal' }"
           :aria-current="step === 'proposal' ? 'step' : undefined"
           @click="step = 'proposal'"
         >
-          <span class="step-num">3</span>
-          <div class="step-text">
-            <strong>AI 方案与报价 <em class="count-badge num">{{ proposalCount }}</em></strong>
-            <span>按问题点拆收费项 · 调价 · 排期与注意事项 · 导出/转合同</span>
-          </div>
+          <span class="step-index num">03</span>
+          <span class="step-label">方案与报价</span>
+          <span v-if="proposalCount" class="step-count num">{{ proposalCount }}</span>
         </button>
       </nav>
 
@@ -388,6 +397,7 @@ onMounted(init)
       <IntakeCollectPanel
         v-show="step === 'collect'"
         :client-id="selectedClientId"
+        :client-name="currentClient?.name || ''"
         :project-id="selectedProjectId"
         :projects="projects"
         :capabilities="capabilities"
@@ -396,11 +406,11 @@ onMounted(init)
 
       <!-- Step 2：开放需求池与 AI 深化 -->
       <section v-show="step === 'open'" class="open-section">
-        <div class="card toolbar">
+        <div class="surface toolbar">
           <search class="filter-group">
             <el-input
               v-model="reqKeyword"
-              placeholder="搜索标题 / 问题点 / 分类"
+              placeholder="搜索标题、问题点或分类"
               clearable
               class="kw-input"
               @keydown="onSearchKeydown"
@@ -417,19 +427,19 @@ onMounted(init)
               <el-option v-for="c in allCategories" :key="c" :label="c" :value="c" />
             </el-select>
             <el-radio-group v-model="reqViewMode" size="small">
-              <el-radio-button value="group">按分类分组</el-radio-button>
-              <el-radio-button value="list">按条目列表</el-radio-button>
+              <el-radio-button value="group">分组</el-radio-button>
+              <el-radio-button value="list">列表</el-radio-button>
             </el-radio-group>
           </search>
 
           <div class="tool-actions">
-            <el-button size="small" @click="selectAllFiltered">
-              {{ filteredReqs.length && filteredReqs.every((r) => selectedReqIds.includes(r.id)) ? '取消全选' : '全选当前' }}
+            <el-button size="small" text @click="selectAllFiltered">
+              {{ filteredReqs.length && filteredReqs.every((r) => selectedReqIds.includes(r.id)) ? '取消全选' : '全选' }}
             </el-button>
-            <el-button size="small" @click="openCreateReq">+ 手工补需求</el-button>
+            <el-button size="small" @click="openCreateReq">+ 补一条需求</el-button>
             <el-button type="primary" :disabled="!openRequirements.length" @click="jumpToProposalWithSelection">
               <el-icon><MagicStick /></el-icon>
-              AI 撰写方案{{ selectedReqIds.length ? `（已选 ${selectedReqIds.length} 条）` : '' }}
+              AI 撰写方案{{ selectedReqIds.length ? `（${selectedReqIds.length}）` : '' }}
             </el-button>
           </div>
         </div>
@@ -437,10 +447,9 @@ onMounted(init)
         <div v-loading="loadingReqs">
           <!-- 分组视图 -->
           <template v-if="reqViewMode === 'group' && groupedReqs.length">
-            <section v-for="grp in groupedReqs" :key="grp.category" class="card group-card">
+            <section v-for="grp in groupedReqs" :key="grp.category" class="surface group-card">
               <div class="group-head">
                 <div class="group-title">
-                  <span class="cat-dot" />
                   <h4>{{ grp.category }}</h4>
                   <span class="dim num">{{ grp.items.length }} 条 · 约 {{ Math.round(grp.days * 10) / 10 }} 人日</span>
                 </div>
@@ -470,10 +479,10 @@ onMounted(init)
                         {{ statusLabel(r.status) }}
                       </span>
                       <span v-if="r.workDays" class="days-pill num">{{ r.workDays }} 人日</span>
-                      <span v-if="qaRounds(r)" class="ai-pill">AI 深化 {{ qaRounds(r) }} 轮</span>
+                      <span v-if="qaRounds(r)" class="ai-pill">已深化 {{ qaRounds(r) }} 轮</span>
                     </div>
                     <p v-if="r.painPoint" class="rc-pain">
-                      <b>问题点：</b>{{ r.painPoint }}
+                      <span class="pain-k">问题点</span>{{ r.painPoint }}
                     </p>
                     <p v-if="r.detail" class="rc-detail">{{ r.detail }}</p>
                     <div v-if="r.acceptanceCriteria" class="rc-ac">
@@ -481,7 +490,7 @@ onMounted(init)
                     </div>
                   </div>
                   <div class="rc-ops" @click.stop>
-                    <el-button size="small" type="primary" plain @click="openRefine(r)">修正 / AI 深化</el-button>
+                    <el-button size="small" plain type="primary" @click="openRefine(r)">AI 深化</el-button>
                     <el-button text size="small" type="danger" @click="removeReq(r)">删除</el-button>
                   </div>
                 </article>
@@ -490,7 +499,7 @@ onMounted(init)
           </template>
 
           <!-- 条目列表视图 -->
-          <section v-else-if="reqViewMode === 'list' && filteredReqs.length" class="card">
+          <section v-else-if="reqViewMode === 'list' && filteredReqs.length" class="surface">
             <el-table :data="filteredReqs" @row-click="openRefine">
               <el-table-column width="42">
                 <template #default="{ row }">
@@ -532,17 +541,17 @@ onMounted(init)
               </el-table-column>
               <el-table-column label="操作" width="150" align="right">
                 <template #default="{ row }">
-                  <el-button text size="small" type="primary" @click.stop="openRefine(row)">AI 深化修正</el-button>
+                  <el-button text size="small" type="primary" @click.stop="openRefine(row)">AI 深化</el-button>
                   <el-button text size="small" type="danger" @click.stop="removeReq(row)">删除</el-button>
                 </template>
               </el-table-column>
             </el-table>
           </section>
 
-          <section v-else class="card">
+          <section v-else class="surface">
             <el-empty description="当前筛选条件下还没有开放需求" :image-size="68">
               <div class="tool-actions">
-                <el-button type="primary" @click="step = 'collect'">去收集框粘贴/语音录入</el-button>
+                <el-button type="primary" @click="step = 'collect'">去收集与分析</el-button>
                 <el-button @click="openCreateReq">手工添加一条</el-button>
               </div>
             </el-empty>
@@ -618,166 +627,185 @@ onMounted(init)
 
 <style scoped>
 .workbench {
+  inline-size: 100%;
+  max-inline-size: 1080px;
+  margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
+  padding-block: 4px 24px;
 }
 
-.card {
-  background: var(--ant-bg-container);
-  border: 1px solid var(--ant-border-secondary);
-  border-radius: var(--radius);
-  padding: 14px 16px;
-}
-
-.context-bar {
+/* 顶部客户上下文：无冗余卡片盒，与背景自然融合 */
+.wb-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
-.ctx-left {
+.wb-identity {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
+  min-inline-size: 0;
 }
 
-.ctx-picker {
+.client-switcher {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.ctx-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ant-text-secondary);
-  white-space: nowrap;
-}
-
-.client-select {
-  width: 280px;
-}
-
-.proj-select {
-  width: 190px;
-}
-
-.ctx-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
   flex-wrap: wrap;
 }
 
-.ctx-stat {
-  font-size: 12.5px;
-  color: var(--ant-text-secondary);
-  background: #fafafa;
-  border: 1px solid var(--ant-border-secondary);
-  border-radius: 16px;
-  padding: 3px 10px;
+.client-select {
+  inline-size: 270px;
 }
 
-.ctx-stat b {
-  color: var(--ant-text);
+.client-select :deep(.el-select__wrapper) {
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.1) inset, 0 1px 2px rgba(15, 23, 42, 0.04);
+  font-weight: 600;
 }
 
-.step-nav {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+.proj-select {
+  inline-size: 168px;
 }
 
-.step-tab {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  text-align: left;
-  background: var(--ant-bg-container);
-  border: 1px solid var(--ant-border-secondary);
-  border-radius: var(--radius);
-  padding: 12px 14px;
-  cursor: pointer;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
-}
-
-.step-tab:hover {
-  border-color: var(--ant-primary-border);
-}
-
-.step-tab.active {
-  border-color: var(--ant-primary);
-  background: var(--ant-primary-bg);
-  box-shadow: 0 1px 4px rgba(22, 119, 255, 0.12);
-}
-
-.step-num {
-  width: 28px;
-  height: 28px;
-  flex: 0 0 28px;
-  border-radius: 50%;
-  background: #f0f0f0;
-  color: var(--ant-text-secondary);
+.wb-metrics {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  font-weight: 700;
+  gap: 8px;
   font-size: 13px;
+  color: var(--ant-text-tertiary);
 }
 
-.step-tab.active .step-num {
-  background: var(--ant-primary);
-  color: #fff;
-}
-
-.step-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.step-text strong {
-  font-size: 14px;
+.wb-metrics strong {
   color: var(--ant-text);
+  font-weight: 600;
+}
+
+.wb-metrics .sep {
+  opacity: 0.45;
+}
+
+.wb-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.step-text span {
-  font-size: 12px;
-  color: var(--ant-text-tertiary);
+.ghost-link {
+  color: var(--ant-text-secondary);
+}
+
+.ghost-link:hover {
+  color: var(--ant-primary);
+}
+
+/* 精简三步分段导航：安静清晰，一眼聚焦当前阶段 */
+.step-track {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  background: rgba(15, 23, 42, 0.045);
+  border-radius: 10px;
+  padding: 4px;
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.step-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ant-text-secondary);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  padding: 7px 16px;
+  border-radius: 7px;
+  cursor: pointer;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.count-badge {
-  font-style: normal;
+.step-item:hover {
+  color: var(--ant-text);
+}
+
+.step-item:focus-visible {
+  outline: 2px solid var(--ant-primary);
+  outline-offset: 1px;
+}
+
+.step-item.active {
+  background: #ffffff;
+  color: var(--ant-text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 1px rgba(15, 23, 42, 0.04);
+}
+
+.step-index {
   font-size: 11.5px;
-  background: rgba(22, 119, 255, 0.14);
-  color: var(--ant-primary-active);
+  font-weight: 700;
+  color: var(--ant-text-tertiary);
+  letter-spacing: 0.02em;
+}
+
+.step-item.active .step-index {
+  color: var(--ant-primary);
+}
+
+.step-count {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ant-text-secondary);
+  background: rgba(15, 23, 42, 0.07);
   border-radius: 10px;
   padding: 0 7px;
   line-height: 18px;
 }
 
+.step-item.active .step-count {
+  background: var(--ant-primary-bg);
+  color: var(--ant-primary-active);
+}
+
+.step-divider {
+  inline-size: 1px;
+  block-size: 14px;
+  background: rgba(15, 23, 42, 0.08);
+}
+
+/* 通用表面容器：精致圆角 + 克制微阴影，告别生硬边框堆叠 */
+.surface {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 4px 16px rgba(15, 23, 42, 0.025);
+}
+
 .open-section {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
+  padding: 14px 18px;
 }
 
 .filter-group {
@@ -788,11 +816,11 @@ onMounted(init)
 }
 
 .kw-input {
-  width: 230px;
+  inline-size: 220px;
 }
 
 .sel-sm {
-  width: 126px;
+  inline-size: 120px;
 }
 
 .tool-actions {
@@ -803,33 +831,27 @@ onMounted(init)
 }
 
 .group-card {
-  margin-bottom: 12px;
+  margin-block-end: 14px;
 }
 
 .group-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-block-end: 12px;
 }
 
 .group-title {
   display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.cat-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ant-primary);
+  align-items: baseline;
+  gap: 10px;
 }
 
 .group-title h4 {
   margin: 0;
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 600;
+  color: var(--ant-text);
 }
 
 .req-cards {
@@ -841,16 +863,17 @@ onMounted(init)
 .req-row-card {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  border: 1px solid var(--ant-border-secondary);
-  border-radius: var(--radius-sm);
-  padding: 11px 12px;
+  gap: 12px;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  border-radius: 8px;
+  padding: 12px 14px;
   cursor: pointer;
-  transition: border-color 0.12s ease, background 0.12s ease;
+  background: #ffffff;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .req-row-card:hover {
-  border-color: var(--ant-primary-border);
+  border-color: rgba(22, 119, 255, 0.35);
   background: #fafcff;
 }
 
@@ -860,12 +883,12 @@ onMounted(init)
 }
 
 .rc-check {
-  padding-top: 2px;
+  padding-block-start: 2px;
 }
 
 .rc-body {
   flex: 1;
-  min-width: 0;
+  min-inline-size: 0;
 }
 
 .rc-top {
@@ -881,23 +904,35 @@ onMounted(init)
 }
 
 .rc-pain {
-  margin: 5px 0 0;
+  margin: 6px 0 0;
   font-size: 12.5px;
+  color: #8c4a00;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 1.5;
+}
+
+.pain-k {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
   color: #ad4e00;
   background: #fff7e6;
   border-radius: 4px;
-  padding: 3px 8px;
+  padding: 0 5px;
+  line-height: 18px;
 }
 
 .rc-detail {
   margin: 5px 0 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ant-text-secondary);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .rc-ac {
-  margin-top: 4px;
+  margin-block-start: 5px;
   font-size: 12px;
   color: var(--ant-text-tertiary);
 }
@@ -933,12 +968,12 @@ onMounted(init)
 .s-dropped { background: #fafafa; color: var(--ant-text-tertiary); border-color: var(--ant-border-secondary); }
 
 .days-pill { background: #f5f5f5; color: var(--ant-text-secondary); }
-.ai-pill { background: var(--ant-primary-bg); color: var(--ant-primary-active); border-color: var(--ant-primary-border); }
+.ai-pill { background: var(--ant-primary-bg); color: var(--ant-primary-active); }
 .cat-badge { background: #f0f5ff; color: #1d39c4; }
 
 .tbl-title { font-weight: 600; font-size: 13.5px; }
-.tbl-pain { font-size: 12px; color: #ad4e00; margin-top: 2px; }
-.tbl-detail { font-size: 12px; color: var(--ant-text-tertiary); margin-top: 2px; }
+.tbl-pain { font-size: 12px; color: #ad4e00; margin-block-start: 2px; }
+.tbl-detail { font-size: 12px; color: var(--ant-text-tertiary); margin-block-start: 2px; }
 
 .dlg-grid {
   display: grid;
@@ -951,14 +986,38 @@ onMounted(init)
   font-size: 12px;
 }
 
-@media (max-width: 960px) {
-  .step-nav {
-    grid-template-columns: minmax(0, 1fr);
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 860px) {
+  .wb-header {
+    align-items: stretch;
   }
   .client-select,
   .proj-select,
   .kw-input {
-    width: 100%;
+    inline-size: 100%;
+  }
+  .step-track {
+    display: flex;
+    inline-size: 100%;
+  }
+  .step-item {
+    flex: 1;
+    justify-content: center;
+    padding: 7px 10px;
+  }
+  .step-divider {
+    display: none;
   }
   .req-row-card {
     flex-direction: column;
