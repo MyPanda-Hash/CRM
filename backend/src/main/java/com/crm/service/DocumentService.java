@@ -123,19 +123,11 @@ public class DocumentService {
     }
 
     /**
-     * 正文提取：只处理纯文本类（txt/md/csv/json/log/xml）与有限度支持。
-     * PDF/DOCX 需要额外依赖，当前阶段先留空，避免引入 30MB 依赖却调不准。
+     * 正文提取：委托给 DocumentTextExtractor，支持纯文本与微信聊天 HTML 导出及编码自动识别。
      */
     private String extractText(Path file, String ext) {
-        Set<String> plain = Set.of("txt", "md", "csv", "json", "log", "xml", "yaml", "yml", "sql", "java", "js", "vue", "py");
-        if (!plain.contains(ext)) {
-            return null;
-        }
         try {
-            byte[] bytes = Files.readAllBytes(file);
-            // 超过 2MB 的纯文本不全文入库，只留前 2MB
-            int len = Math.min(bytes.length, 2 * 1024 * 1024);
-            return new String(bytes, 0, len, StandardCharsets.UTF_8);
+            return DocumentTextExtractor.extract(file, ext);
         } catch (IOException e) {
             log.warn("正文提取失败 {}", file, e);
             return null;

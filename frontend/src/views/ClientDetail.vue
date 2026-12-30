@@ -6,6 +6,7 @@ import { clientApi, projectApi, repoApi, documentApi, aiApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import CodeTab from '@/components/CodeTab.vue'
 import ClientProfileTab from '@/components/ClientProfileTab.vue'
+import ClientNotesTab from '@/components/ClientNotesTab.vue'
 import RequirementTab from '@/components/RequirementTab.vue'
 import ContractTab from '@/components/ContractTab.vue'
 
@@ -50,13 +51,7 @@ function prepareChat() {
 }
 
 /**
- * iframe 加载后，隐藏 chat-demo 侧栏里 CRM 用不上的入口。
- *
- * 隐藏：简报 / 待办 / 群聊 / 员工画像 / 归档 / 插件 / 模型配置
- * 保留：开启新对话、历史会话列表、设置
- *
- * chat-demo 用 CSS Modules，class 名带哈希后缀，所以用属性包含选择器。
- * 只注入一次 style —— React 重渲染不会删掉 head 里的节点。
+ * iframe 加载后，隐藏 chat-demo 侧栏里 CRM 用不上的入口，并适配移动端按钮触控区。
  */
 function onChatLoad() {
   const f = chatFrame.value
@@ -65,7 +60,14 @@ function onChatLoad() {
 
   const style = doc.createElement('style')
   style.id = 'crm-chat-cleanup'
-  style.textContent = 'nav[class*="wbNav"], [class*="wbNav"] { display: none !important; }'
+  style.textContent = `nav[class*="wbNav"], [class*="wbNav"] { display: none !important; }
+@media (max-width: 520px) {
+  button[aria-label="发送"], button[aria-label="语音输入"], button[aria-label="上传文件"],
+  button[aria-label="命令与插件"], button[aria-label="深度思考"], button[aria-label="智能搜索"] {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+}`
   doc.head.appendChild(style)
 }
 
@@ -172,6 +174,7 @@ const CATEGORY_TEXT = {
   REQUIREMENT: '需求书',
   DESIGN: '方案设计',
   ACCEPTANCE: '验收单',
+  WECHAT: '微信聊天',
   OTHER: '其他'
 }
 const categoryText = (c) => CATEGORY_TEXT[c] || '其他'
@@ -206,7 +209,7 @@ function kindOf(doc) {
   const name = (doc.originalName || doc.title || '').toLowerCase()
   if (mime === 'application/pdf' || name.endsWith('.pdf')) return 'pdf'
   if (mime.startsWith('image/')) return 'image'
-  if (mime.startsWith('text/') || /\.(txt|md|csv|json|log|xml|yml|yaml|sql|java|js|vue|py)$/.test(name)) return 'text'
+  if (mime.startsWith('text/') || /\.(txt|md|csv|json|log|xml|yml|yaml|sql|java|js|vue|py|html|htm)$/.test(name)) return 'text'
   return 'other'
 }
 
@@ -234,7 +237,7 @@ async function openPreview(doc) {
     if (!resp.ok) throw new Error(`预览失败（HTTP ${resp.status}）`)
 
     if (previewKind.value === 'text') {
-      previewText.value = await resp.text()
+      previewText.value = doc.category === 'WECHAT' && doc.contentText ? doc.contentText : await resp.text()
     } else {
       const blob = await resp.blob()
       previewUrl.value = URL.createObjectURL(blob)
@@ -424,6 +427,7 @@ onMounted(async () => { await load(); await loadAiStatus() })
               <el-option value="REQUIREMENT" label="需求书" />
               <el-option value="DESIGN" label="方案设计" />
               <el-option value="ACCEPTANCE" label="验收单" />
+              <el-option value="WECHAT" label="微信聊天" />
               <el-option value="OTHER" label="其他" />
             </el-select>
             <el-upload :show-file-list="false" :auto-upload="false" :on-change="onFileChange" :disabled="uploading">
@@ -470,6 +474,10 @@ onMounted(async () => { await load(); await loadAiStatus() })
             </div>
             <pre v-else class="ai-output">{{ aiSummary.text }}</pre>
           </section>
+        </el-tab-pane>
+
+        <el-tab-pane label="备忘录" name="notes">
+          <ClientNotesTab :client-id="clientId" />
         </el-tab-pane>
 
         <el-tab-pane label="画像" name="profile">

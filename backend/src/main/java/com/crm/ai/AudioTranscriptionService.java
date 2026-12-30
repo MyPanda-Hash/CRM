@@ -28,8 +28,9 @@ public class AudioTranscriptionService {
 
     private static final Logger log = LoggerFactory.getLogger(AudioTranscriptionService.class);
 
-    private final String baseUrl;
-    private final String apiKey;
+    private final AiModelConfigService aiConfig;
+    private final String explicitBaseUrl;
+    private final String explicitApiKey;
     private final String model;
     private final int timeoutSeconds;
     private final ObjectMapper json = new ObjectMapper();
@@ -38,22 +39,28 @@ public class AudioTranscriptionService {
             .build();
 
     public AudioTranscriptionService(
+            AiModelConfigService aiConfig,
             @Value("${crm.ai.asr-base-url:}") String asrBaseUrl,
             @Value("${crm.ai.asr-api-key:}") String asrApiKey,
             @Value("${crm.ai.asr-model:whisper-1}") String asrModel,
-            @Value("${crm.ai.base-url:}") String aiBaseUrl,
-            @Value("${crm.ai.api-key:}") String aiApiKey,
             @Value("${crm.ai.timeout-seconds:120}") int timeoutSeconds) {
-        String effectiveUrl = (asrBaseUrl != null && !asrBaseUrl.isBlank()) ? asrBaseUrl : aiBaseUrl;
-        String effectiveKey = (asrApiKey != null && !asrApiKey.isBlank()) ? asrApiKey : aiApiKey;
-        this.baseUrl = effectiveUrl == null ? "" : effectiveUrl.replaceAll("/+$", "");
-        this.apiKey = effectiveKey == null ? "" : effectiveKey;
+        this.aiConfig = aiConfig;
+        this.explicitBaseUrl = asrBaseUrl == null ? "" : asrBaseUrl.trim().replaceAll("/+$", "");
+        this.explicitApiKey = asrApiKey == null ? "" : asrApiKey.trim();
         this.model = (asrModel == null || asrModel.isBlank()) ? "whisper-1" : asrModel.trim();
         this.timeoutSeconds = Math.max(30, timeoutSeconds);
     }
 
+    private String effectiveBaseUrl() {
+        return !explicitBaseUrl.isBlank() ? explicitBaseUrl : aiConfig.current().baseUrl();
+    }
+
+    private String effectiveApiKey() {
+        return !explicitApiKey.isBlank() ? explicitApiKey : aiConfig.current().apiKey();
+    }
+
     public boolean enabled() {
-        return !baseUrl.isBlank() && !apiKey.isBlank();
+        return !effectiveBaseUrl().isBlank() && !effectiveApiKey().isBlank();
     }
 
     public String getModel() {
@@ -61,9 +68,11 @@ public class AudioTranscriptionService {
     }
 
     public String transcribe(byte[] audioBytes, String filename, String contentType) {
-        if (!enabled()) {
+        String baseUrl = effectiveBaseUrl();
+        String apiKey = effectiveApiKey();
+        if (baseUrl.isBlank() || apiKey.isBlank()) {
             throw new BizException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "未配置语音转文字服务（请配置 CRM_AI_ASR_BASE_URL / CRM_AI_ASR_API_KEY 或 CRM_AI_BASE_URL）");
+                    "未配置语音转文字服务（请在「模型配置」配置接口地址或配置 CRM_AI_ASR_BASE_URL）");
         }
         if (audioBytes == null || audioBytes.length == 0) {
             throw new BizException("音频文件为空");
@@ -79,13 +88,15 @@ public class AudioTranscriptionService {
             String boundary = "----CrmAsr" + UUID.randomUUID().toString().replace("-", "");
             byte[] payload = buildMultipartBody(boundary, audioBytes, safeName, mime);
 
-            HttpRequest req = HttpRequest.newBuilder()
+            HttpRequest.Builder rb = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + "/audio/transcriptions"))
                     .timeout(Duration.ofSeconds(timeoutSeconds))
                     .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                    .header("Authorization", "Bearer " + apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(payload))
-                    .build();
+                    .header("Authorization", "Bearer " + apiKey);
+            if (explicitBaseUrl.isBlank()) {
+                AiModelConfigService.applyProviderHeaders(rb, aiConfig.current());
+            }
+            HttpRequest req = rb.POST(HttpRequest.BodyPublishers.ofByteArray(payload)).build();
 
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (resp.statusCode() / 100 != 2) {

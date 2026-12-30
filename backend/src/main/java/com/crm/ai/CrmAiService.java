@@ -19,6 +19,7 @@ public class CrmAiService {
     private final ContractMapper contractMapper;
     private final RepoMapper repoMapper;
     private final DocumentMapper docMapper;
+    private final ClientNoteMapper noteMapper;
     private final ClientMapper clientMapper;
     private final ProjectMapper projectMapper;
 
@@ -27,6 +28,7 @@ public class CrmAiService {
                         ContractMapper contractMapper,
                         RepoMapper repoMapper,
                         DocumentMapper docMapper,
+                        ClientNoteMapper noteMapper,
                         ClientMapper clientMapper,
                         ProjectMapper projectMapper) {
         this.ai = ai;
@@ -34,6 +36,7 @@ public class CrmAiService {
         this.contractMapper = contractMapper;
         this.repoMapper = repoMapper;
         this.docMapper = docMapper;
+        this.noteMapper = noteMapper;
         this.clientMapper = clientMapper;
         this.projectMapper = projectMapper;
     }
@@ -47,7 +50,7 @@ public class CrmAiService {
             3. 需要列举时用短句，每条不超过 30 字。
             """;
 
-    /** 客户全景分析：把该客户的需求/合同/代码/文档汇总后交给模型 */
+    /** 客户全景分析：把该客户的需求/合同/代码/文档/微信聊天记录/备忘录汇总后交给模型 */
     public String analyzeClient(Long clientId) {
         CurrentUser.assertCanRead(clientId);
         if (!ai.enabled()) {
@@ -65,7 +68,10 @@ public class CrmAiService {
         List<Repo> repos = repoMapper.selectList(
                 new QueryWrapper<Repo>().eq("client_id", clientId));
         List<Document> docs = docMapper.selectList(
-                new QueryWrapper<Document>().eq("client_id", clientId).orderByDesc("created_at"));
+                new QueryWrapper<Document>().eq("client_id", clientId).orderByDesc("updated_at").last("limit 30"));
+        List<ClientNote> notes = noteMapper.selectList(
+                new QueryWrapper<ClientNote>().eq("client_id", clientId)
+                        .orderByDesc("pinned").orderByDesc("updated_at").last("limit 30"));
 
         StringBuilder sb = new StringBuilder();
         sb.append("【客户】").append(client.getName());
@@ -106,26 +112,25 @@ public class CrmAiService {
             sb.append("\n");
         }
 
-        sb.append("\n【文档 ").append(docs.size()).append(" 份】\n");
-        for (Document d : docs) {
-            sb.append("- ").append(d.getTitle()).append("（").append(d.getCategory()).append("）\n");
-        }
+        sb.append(ClientEvidenceContext.documentsBlock(docs, ClientEvidenceContext.DOCUMENTS_BUDGET));
+        sb.append(ClientEvidenceContext.notesBlock(notes, ClientEvidenceContext.NOTES_BUDGET));
 
         String prompt = """
-                请基于以下客户资料，输出一份客户分析报告，严格按这个结构：
-                
+                请基于以下客户资料（包括上传的微信聊天记录和客户备忘录），输出一份客户分析报告，严格按这个结构：
+                资料正文里出现的事实要优先于标题、文件名里的推测；没有依据的内容不要写。
+
                 ## 业务特征
                 （3-5 条，这个客户的业务与技术要求有什么特点）
-                
+
                 ## 需求状况
                 （需求集中在哪些模块，有多少未完成，风险点在哪）
-                
+
                 ## 交付风险
                 （3 条以内，明确指出哪些地方可能出问题）
-                
+
                 ## 建议下一步
                 （3 条以内，具体动作，不要泛泛而谈）
-                
+
                 客户资料：
                 """ + sb;
 

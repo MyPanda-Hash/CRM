@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -21,39 +20,31 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * OpenAI 兼容协议的极简客户端（DashScope compatible-mode / 任意兼容端点）。
- * 只做 chat/completions 一件事，不引第三方 SDK。
+ * OpenAI 兼容协议的极简客户端（DashScope / OpenCode Go / 任意兼容端点）。
+ * 从 AiModelConfigService 动态读取当前激活模型配置（无数据库记录时回退环境变量）。
  */
 @Component
 public class AiClient {
 
     private static final Logger log = LoggerFactory.getLogger(AiClient.class);
 
-    private final String baseUrl;
-    private final String apiKey;
-    private final String model;
-    private final int timeoutSeconds;
+    private final AiModelConfigService config;
     private final ObjectMapper json = new ObjectMapper();
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
-    public AiClient(@Value("${crm.ai.base-url:}") String baseUrl,
-                    @Value("${crm.ai.api-key:}") String apiKey,
-                    @Value("${crm.ai.model:qwen-plus}") String model,
-                    @Value("${crm.ai.timeout-seconds:120}") int timeoutSeconds) {
-        this.baseUrl = baseUrl == null ? "" : baseUrl.replaceAll("/+$", "");
-        this.apiKey = apiKey == null ? "" : apiKey;
-        this.model = model;
-        this.timeoutSeconds = timeoutSeconds;
+    public AiClient(AiModelConfigService config) {
+        this.config = config;
     }
 
     public boolean enabled() {
-        return !baseUrl.isBlank() && !apiKey.isBlank();
+        AiModelConfigService.Snapshot c = config.current();
+        return !c.baseUrl().isBlank() && !c.apiKey().isBlank();
     }
 
     public String getModel() {
-        return model;
+        return config.current().model();
     }
 
     public String complete(String systemPrompt, String userPrompt) {
@@ -61,15 +52,14 @@ public class AiClient {
     }
 
     /**
-     * maxTokens 需要按场景调大：代码亮点分析一次要吐多条 JSON，2000 会被截断成半截数组。
+     * maxTokens 需要按场景调大：代码亮点分析与方案生成一次输出大量 JSON。
      */
     public String complete(String systemPrompt, String userPrompt, int maxTokens) {
         return complete(systemPrompt, userPrompt, maxTokens, 0.3);
     }
 
     /**
-     * 需要可复现的场景（例如需求抽取后要与库内标题去重）用 temperature=0：
-     * 同一段输入两次跑出不同措辞，字符串去重就永远抓不住重复。
+     * 需要可复现的场景（例如需求抽取后要与库内标题去重）用 temperature=0。
      */
     public String complete(String systemPrompt, String userPrompt, int maxTokens, double temperature) {
         List<Map<String, String>> messages = new ArrayList<>();
@@ -89,25 +79,27 @@ public class AiClient {
     }
 
     public String chat(List<Map<String, String>> messages, int maxTokens, double temperature) {
-        if (!enabled()) {
+        AiModelConfigService.Snapshot cfg = config.current();
+        if (cfg.baseUrl().isBlank() || cfg.apiKey().isBlank()) {
             throw new BizException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "AI 未配置：缺少 crm.ai.base-url 或 crm.ai.api-key");
+                    "AI 未配置：请在「模型配置」填写接口地址与 API Key");
         }
         try {
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("model", model);
+            body.put("model", cfg.model());
             body.put("messages", messages);
             body.put("temperature", temperature);
             body.put("max_tokens", maxTokens);
 
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(baseUrl + "/chat/completions"))
-                    .timeout(Duration.ofSeconds(timeoutSeconds))
+            HttpRequest.Builder rb = HttpRequest.newBuilder()
+                    .uri(URI.create(cfg.baseUrl() + "/chat/completions"))
+                    .timeout(Duration.ofSeconds(cfg.timeoutSeconds()))
                     .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            json.writeValueAsString(body), StandardCharsets.UTF_8))
-                    .build();
+                    .header("Authorization", "Bearer " + cfg.apiKey());
+            AiModelConfigService.applyProviderHeaders(rb, cfg);
+
+            HttpRequest req = rb.POST(HttpRequest.BodyPublishers.ofString(
+                    json.writeValueAsString(body), StandardCharsets.UTF_8)).build();
 
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (resp.statusCode() / 100 != 2) {

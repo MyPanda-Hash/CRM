@@ -139,10 +139,27 @@ export const aiApi = {
   suggestRequirements: (payload) => http.post('/ai/suggest-requirements', payload, { timeout: 180000 })
 }
 
+export const aiConfigApi = {
+  state: () => http.get('/ai-config'),
+  create: (payload) => http.post('/ai-config', payload),
+  update: (id, payload) => http.put(`/ai-config/${id}`, payload),
+  activate: (id) => http.post(`/ai-config/${id}/activate`),
+  remove: (id) => http.delete(`/ai-config/${id}`),
+  test: (payload) => http.post('/ai-config/test', payload, { timeout: 35000 }),
+  models: (payload) => http.post('/ai-config/models', payload, { timeout: 30000 })
+}
+
 export const clientProfileApi = {
   current: (clientId) => http.get(`/clients/${clientId}/profile`),
   versions: (clientId) => http.get(`/clients/${clientId}/profile/versions`),
   save: (clientId, payload) => http.put(`/clients/${clientId}/profile`, payload)
+}
+
+export const clientNoteApi = {
+  list: (clientId) => http.get(`/clients/${clientId}/notes`),
+  create: (clientId, payload) => http.post(`/clients/${clientId}/notes`, payload),
+  update: (clientId, noteId, payload) => http.put(`/clients/${clientId}/notes/${noteId}`, payload),
+  remove: (clientId, noteId) => http.delete(`/clients/${clientId}/notes/${noteId}`)
 }
 
 export const requirementBatchApi = {

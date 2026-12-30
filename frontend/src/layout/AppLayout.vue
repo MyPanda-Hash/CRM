@@ -21,6 +21,7 @@ const menus = computed(() => {
   ]
   if (auth.isAdmin) {
     items.push({ path: '/users', label: '成员', icon: 'User' })
+    items.push({ path: '/ai-config', label: '模型配置', icon: 'MagicStick' })
   }
   return items
 })

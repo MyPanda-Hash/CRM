@@ -16,7 +16,8 @@ const routes = [
       { path: 'projects/:id', name: 'project-detail', component: () => import('@/views/ProjectDetail.vue'), meta: { title: '项目详情' } },
       { path: 'highlights', name: 'highlights', component: () => import('@/views/HighlightLibrary.vue'), meta: { title: '公共代码库' } },
       { path: 'highlights/:id', name: 'highlight-detail', component: () => import('@/views/HighlightDetail.vue'), meta: { title: '代码亮点' } },
-      { path: 'users', name: 'users', component: () => import('@/views/UserList.vue'), meta: { title: '成员', adminOnly: true } }
+      { path: 'users', name: 'users', component: () => import('@/views/UserList.vue'), meta: { title: '成员', adminOnly: true } },
+      { path: 'ai-config', name: 'ai-config', component: () => import('@/views/AiConfig.vue'), meta: { title: '模型配置', adminOnly: true } }
     ]
   },
   { path: '/:pathMatch(.*)*', redirect: '/clients' }
