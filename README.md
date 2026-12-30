@@ -8,8 +8,8 @@
 
 | 项 | 值 |
 |---|---|
-| 服务器 | 8.134.255.221（阿里云 ECS，Ubuntu 22.04.5） |
-| 访问地址 | http://8.134.255.221:8092 |
+| 服务器 | 27.40.90.17（阿里云 ECS，Ubuntu 22.04.5） |
+| 访问地址 | http://27.40.90.17:8092 |
 | 端口 | nginx 8092 → 后端 127.0.0.1:8091（仅本机） |
 | 数据库 | PostgreSQL 16.16（Docker 容器 `crm-pg`，127.0.0.1:5433） |
 | 部署目录 | /opt/crm |
@@ -95,8 +95,8 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ### 部署
 
 ```bash
-scp -B target/crm-backend.jar root@8.134.255.221:/opt/crm/app/
-ssh root@8.134.255.221 "systemctl restart crm-backend"
+scp -B target/crm-backend.jar root@27.40.90.17:/opt/crm/app/
+ssh root@27.40.90.17 "systemctl restart crm-backend"
 ```
 
 ### 配置文件
@@ -180,7 +180,7 @@ cd ~/Projects/MA/crm-system/frontend
 export PATH="$HOME/.local/node/bin:$PATH"
 npm install && npm run build
 
-tar czf - dist | ssh root@8.134.255.221 \
+tar czf - dist | ssh root@27.40.90.17 \
   'rm -rf /var/www/crm/current/* && tar xzf - -C /var/www/crm/current --strip-components=1 && chown -R www-data:www-data /var/www/crm'
 ```
 
@@ -240,3 +240,24 @@ Agent 资料生成是确定性的（不调模型）：同一份库导出两次�
 5. **未绑定的 ref 会静默失败**（2026-11-25）：改密页写了 `formRef.value.validate()`，但模板既没有 `el-form` 也没有 `ref="formRef"`，`null.validate()` 抛的 TypeError 被 `catch { return }` 吞掉——点「确认修改」零请求、零提示。教训：`catch` 里不许无声 return，校验不通过必须有可见提示
 6. **别在 DTO 里写死字段**：`/api/auth/me` 曾把 `mustChangePassword` 写死 `false`、`UserService.create` 返回的 `UserView` 也写死 `true`，两边都与库里的真实值不符（后者害我以为改动没生效）。该功能已于 2026-11-25 取消，但「返回值里写死一个字段」这类坑要记住：DTO 一律从实体取值
 7. **401 不等于「业务校验失败」**：旧密码输错原本返回 401，前端拦截器据此判定登录过期并把人踢回登录页。业务校验失败一律 400
+
+## 2026-12-30 新增：客户问题/需求收集、AI 提问深化与 PMP 六大模块方案（V12–V13）
+
+| 能力 | 入口 | 说明 |
+|---|---|---|
+| **问题与需求收集** | 侧栏「需求收集」（`#/intake`） | 销售上传沟通文本/文档（支持 `.txt/.md/.csv/.docx` 自动提取正文）、语音补充（麦克风实时转文字、录音上传转写、上传音频文件转写）与文字补充；大模型提炼问题点并按业务分类拆解为候选，确认后归类写入客户开放需求 |
+| **AI 提问深化修正** | 开放需求池 / 客户详情「需求」Tab 点击任意条目 | 人工修正表单 + AI 盲区诊断与澄清提问（含快捷选项与语音回答）→ 预览深化修订稿 → 一键应用并沉淀多轮问答历史 |
+| **方案模板管理（V13）** | 需求收集页 / 方案工作台「方案模板管理」 | 维护多套行业/产品线模板（内置 2 套 PMP 模板），配置六大模块章节标题与 AI 指引、PMP 规范开关、默认人日单价/税率/付款节奏、双版本编写口径与预设注意事项 |
+| **PMP 六大模块双版本方案 & PPT（V13）** | 侧栏「需求收集」第 ③ 步 | 按模板生成一～六章咨询式方案（详见 `docs/proposal-framework.md`）：同步输出**客户交流版**、**内部交流版（含完整技术架构/库表/算法/接口/WBS）**与 **PPT 汇报演示稿（16:9 实时预览 + 演讲词 + 纯 JDK `.pptx` 下载）**；第六章收费项区分**软件定制开发 / 硬件设备集成 / 实施部署服务**三大类并支持逐项调价、多版本存档、双版本 PDF/Word/MD 导出及一键生成合同草稿写入 `crm_contract` |
+
+### 语音文件转写配置（可选）
+
+后端 `/api/intake/transcribe` 走 OpenAI 兼容 `/audio/transcriptions` 协议；未单独配置时复用 `CRM_AI_BASE_URL` / `CRM_AI_API_KEY`，如需指定独立语音转写服务（如 Whisper / SenseVoice 兼容网关），可在 `/opt/crm/config/crm.env` 追加：
+
+```bash
+CRM_AI_ASR_BASE_URL=https://your-asr-endpoint/v1
+CRM_AI_ASR_API_KEY=***
+CRM_AI_ASR_MODEL=whisper-1
+```
+
+> 注：浏览器直接调用麦克风实时听写与录音需要 HTTPS 或 `localhost`；通过纯 HTTP 访问 `http://27.40.90.17:8092` 时，可直接使用「上传录音文件」功能上传手机/电脑录音转写。

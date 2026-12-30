@@ -66,6 +66,10 @@ crm:
     api-key: ${CRM_AI_API_KEY:}
     model: ${CRM_AI_MODEL:qwen-plus}
     timeout-seconds: ${CRM_AI_TIMEOUT:120}
+    # 可选：语音文件转文字（OpenAI 兼容 /audio/transcriptions，未单独配时复用 base-url/api-key）
+    asr-base-url: ${CRM_AI_ASR_BASE_URL:}
+    asr-api-key: ${CRM_AI_ASR_API_KEY:}
+    asr-model: ${CRM_AI_ASR_MODEL:whisper-1}
     # Agent 开发资料的一键落盘目录：写入 <dir>/<skill-name>/SKILL.md 与 snippets/
     # DSH 用 ~/.dsh/skills；Claude Code 可设成 ~/.claude/skills
     skills-dir: ${CRM_AGENT_SKILLS_DIR:${user.home}/.dsh/skills}

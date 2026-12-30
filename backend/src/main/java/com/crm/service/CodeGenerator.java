@@ -29,4 +29,13 @@ public class CodeGenerator {
                 Integer.class, prefix + "%");
         return prefix + String.format("%04d", (max == null ? 0 : max) + 1);
     }
+
+    public String nextContractCode() {
+        String prefix = "CON-" + LocalDate.now().format(YM) + "-";
+        Integer max = jdbc.queryForObject(
+                "SELECT COALESCE(MAX(CAST(SUBSTRING(code FROM '[0-9]+$') AS INTEGER)), 0) "
+                        + "FROM crm_contract WHERE code LIKE ?",
+                Integer.class, prefix + "%");
+        return prefix + String.format("%04d", (max == null ? 0 : max) + 1);
+    }
 }

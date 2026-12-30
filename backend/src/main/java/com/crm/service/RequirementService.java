@@ -23,13 +23,29 @@ public class RequirementService {
     }
 
     public List<Requirement> listByClient(Long clientId, String status, String keyword) {
+        return listByClient(clientId, status, keyword, null, null, null);
+    }
+
+    public List<Requirement> listByClient(Long clientId, String status, String keyword,
+                                          String category, Boolean openOnly, Long projectId) {
         CurrentUser.assertCanRead(clientId);
         QueryWrapper<Requirement> qw = new QueryWrapper<Requirement>().eq("client_id", clientId);
         if (status != null && !status.isBlank()) {
             qw.eq("status", status);
+        } else if (Boolean.TRUE.equals(openOnly)) {
+            qw.notIn("status", List.of("DONE", "DROPPED", "CLOSED", "DELIVERED"));
+        }
+        if (category != null && !category.isBlank()) {
+            qw.eq("category", category);
+        }
+        if (projectId != null) {
+            qw.eq("project_id", projectId);
         }
         if (keyword != null && !keyword.isBlank()) {
-            qw.and(w -> w.like("title", keyword).or().like("detail", keyword));
+            qw.and(w -> w.like("title", keyword)
+                    .or().like("detail", keyword)
+                    .or().like("pain_point", keyword)
+                    .or().like("category", keyword));
         }
         return mapper.selectList(qw.orderByDesc("updated_at"));
     }
@@ -73,6 +89,9 @@ public class RequirementService {
         req.setClientId(cur.getClientId());
         req.setCreatedBy(cur.getCreatedBy());
         req.setCreatedAt(cur.getCreatedAt());
+        // 兼容旧前端精简表单：未传这些拓展字段时保留原值，避免误清
+        if (req.getIntakeId() == null) req.setIntakeId(cur.getIntakeId());
+        if (req.getQaHistoryJson() == null) req.setQaHistoryJson(cur.getQaHistoryJson());
         req.setUpdatedBy(user.id());
         req.setUpdatedAt(OffsetDateTime.now());
         mapper.updateById(req);

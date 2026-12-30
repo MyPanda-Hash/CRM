@@ -15,6 +15,7 @@ const profileOpen = ref(false)
 const menus = computed(() => {
   const items = [
     { path: '/clients', label: '客户', icon: 'OfficeBuilding' },
+    { path: '/intake', label: '需求收集', icon: 'EditPen' },
     { path: '/projects', label: '项目', icon: 'Folder' },
     { path: '/highlights', label: '代码库', icon: 'Collection' }
   ]
@@ -26,6 +27,7 @@ const menus = computed(() => {
 
 const activePath = computed(() => {
   if (route.path.startsWith('/clients')) return '/clients'
+  if (route.path.startsWith('/intake')) return '/intake'
   if (route.path.startsWith('/projects')) return '/projects'
   if (route.path.startsWith('/highlights')) return '/highlights'
   return route.path

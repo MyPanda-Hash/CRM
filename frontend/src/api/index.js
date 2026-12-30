@@ -49,7 +49,13 @@ export const requirementApi = {
   board: (clientId) => http.get('/requirements/board', { params: { clientId } }),
   create: (payload) => http.post('/requirements', payload),
   update: (id, payload) => http.put(`/requirements/${id}`, payload),
-  remove: (id) => http.delete(`/requirements/${id}`)
+  remove: (id) => http.delete(`/requirements/${id}`),
+  aiQuestions: (id, focusNote) =>
+    http.post(`/requirements/${id}/ai-questions`, focusNote ? { focusNote } : {}, { timeout: 120000 }),
+  aiRefine: (id, payload) =>
+    http.post(`/requirements/${id}/ai-refine`, payload, { timeout: 120000 }),
+  applyRefine: (id, payload) =>
+    http.post(`/requirements/${id}/apply-refine`, payload)
 }
 
 export const contractApi = {
@@ -178,4 +184,60 @@ export const agentApi = {
   status: () => http.get('/agent/status'),
   chat: (clientId, question, history) =>
     http.post(`/agent/chat/${clientId}`, { question, history })
+}
+
+// 客户问题与需求收集工作台（文本 / 文档 / 语音补充 + AI 拆解归类）
+export const intakeApi = {
+  capabilities: () => http.get('/intake/capabilities'),
+  list: (clientId) => http.get('/intake', { params: { clientId } }),
+  get: (id) => http.get(`/intake/${id}`),
+  create: (payload) => http.post('/intake', payload),
+  update: (id, payload) => http.put(`/intake/${id}`, payload),
+  remove: (id) => http.delete(`/intake/${id}`),
+  uploadFile: (clientId, file) => {
+    const fd = new FormData()
+    fd.append('clientId', String(clientId))
+    fd.append('file', file)
+    return http.post('/intake/upload-file', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 0
+    })
+  },
+  transcribe: (clientId, file) => {
+    const fd = new FormData()
+    fd.append('clientId', String(clientId))
+    fd.append('file', file)
+    return http.post('/intake/transcribe', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180000
+    })
+  },
+  analyze: (id) => http.post(`/intake/${id}/analyze`, null, { timeout: 180000 }),
+  commit: (id, payload) => http.post(`/intake/${id}/commit`, payload)
+}
+
+// 方案模板管理（PMP 六大模块章节配置、客户交流版/内部交流版口径与默认报价条款）
+export const proposalTemplateApi = {
+  list: () => http.get('/proposal-templates'),
+  get: (id) => http.get(`/proposal-templates/${id}`),
+  create: (payload) => http.post('/proposal-templates', payload),
+  update: (id, payload) => http.put(`/proposal-templates/${id}`, payload),
+  clone: (id, name) => http.post(`/proposal-templates/${id}/clone`, name ? { name } : {}),
+  remove: (id) => http.delete(`/proposal-templates/${id}`)
+}
+
+// AI 方案撰写、软硬件分列报价调整、双版本输出、PPT 同步、多版本管理与一键转合同草稿
+export const proposalApi = {
+  list: (clientId) => http.get('/proposals', { params: { clientId } }),
+  get: (id) => http.get(`/proposals/${id}`),
+  createManual: (clientId, payload = {}) => http.post('/proposals', payload, { params: { clientId } }),
+  generate: (payload) => http.post('/proposals/generate', payload, { timeout: 240000 }),
+  generateInternalSpec: (id) => http.post(`/proposals/${id}/generate-internal-spec`, null, { timeout: 180000 }),
+  generatePpt: (id) => http.post(`/proposals/${id}/generate-ppt`, null, { timeout: 180000 }),
+  save: (id, payload) => http.put(`/proposals/${id}`, payload),
+  cloneVersion: (id, title) => http.post(`/proposals/${id}/clone`, title ? { title } : {}),
+  remove: (id) => http.delete(`/proposals/${id}`),
+  createContract: (id, payload = {}) => http.post(`/proposals/${id}/create-contract`, payload),
+  exportFile: (id, format = 'md', audience = 'client') =>
+    http.get(`/proposals/${id}/export`, { params: { format, audience }, responseType: 'blob', timeout: 60000 })
 }

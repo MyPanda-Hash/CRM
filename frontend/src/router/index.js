@@ -11,6 +11,7 @@ const routes = [
       { path: '', redirect: '/clients' },
       { path: 'clients', name: 'clients', component: () => import('@/views/ClientList.vue'), meta: { title: '客户' } },
       { path: 'clients/:id', name: 'client-detail', component: () => import('@/views/ClientDetail.vue'), meta: { title: '客户详情' } },
+      { path: 'intake', name: 'intake', component: () => import('@/views/IntakeWorkbench.vue'), meta: { title: '需求收集与方案' } },
       { path: 'projects', name: 'projects', component: () => import('@/views/ProjectList.vue'), meta: { title: '项目' } },
       { path: 'projects/:id', name: 'project-detail', component: () => import('@/views/ProjectDetail.vue'), meta: { title: '项目详情' } },
       { path: 'highlights', name: 'highlights', component: () => import('@/views/HighlightLibrary.vue'), meta: { title: '公共代码库' } },

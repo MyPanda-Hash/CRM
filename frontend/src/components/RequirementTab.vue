@@ -1,13 +1,16 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { aiApi, requirementApi, requirementBatchApi } from '@/api'
+import RequirementRefineDrawer from '@/components/RequirementRefineDrawer.vue'
 
 const props = defineProps({
   clientId: { type: Number, required: true },
   projects: { type: Array, default: () => [] }
 })
 const emit = defineEmits(['changed'])
+const router = useRouter()
 
 const STATUS = [
   { value: 'PENDING', label: '待处理' },
@@ -35,6 +38,10 @@ const dialog = ref(false)
 const saving = ref(false)
 const form = ref({})
 
+// 统一复用「需求修正 + AI 提问深化」抽屉
+const refineOpen = ref(false)
+const activeReq = ref(null)
+
 const suggestOpen = ref(false)
 const suggesting = ref(false)
 const candidates = ref([])
@@ -52,6 +59,15 @@ const pasteFile = ref('')
 const textFileInput = ref(null)
 
 const doneCount = computed(() => rows.value.filter((r) => r.status === 'DONE').length)
+const categories = computed(() => [...new Set(rows.value.map((r) => r.category).filter(Boolean))])
+
+function qaRounds(r) {
+  if (!r?.qaHistoryJson) return 0
+  try {
+    const a = JSON.parse(r.qaHistoryJson)
+    return Array.isArray(a) ? a.length : 0
+  } catch { return 0 }
+}
 
 function labelOf(list, v) {
   return list.find((x) => x.value === v)?.label || v || '—'
@@ -71,7 +87,8 @@ async function load() {
   try {
     rows.value = await requirementApi.list(props.clientId, {
       status: statusFilter.value || undefined,
-      keyword: keyword.value.trim() || undefined
+      keyword: keyword.value.trim() || undefined,
+      projectId: projectFilter.value || undefined
     })
   } catch (e) {
     ElMessage.error(e.message)
@@ -82,15 +99,28 @@ async function load() {
 
 function openCreate() {
   form.value = {
-    title: '', detail: '', priority: 'MEDIUM', status: 'PENDING', reqType: 'NEW',
+    category: '', title: '', painPoint: '', detail: '', acceptanceCriteria: '',
+    workDays: null, priority: 'MEDIUM', status: 'PENDING', reqType: 'NEW',
     projectId: projectFilter.value || null, nextStep: '', source: 'MANUAL'
   }
   dialog.value = true
 }
 
 function openEdit(row) {
-  form.value = { ...row }
-  dialog.value = true
+  activeReq.value = row
+  refineOpen.value = true
+}
+
+async function onRefined(updated) {
+  await load()
+  if (updated?.id) {
+    activeReq.value = rows.value.find((r) => r.id === updated.id) || updated
+  }
+  emit('changed')
+}
+
+function goIntake(step = 'collect') {
+  router.push({ path: '/intake', query: { clientId: String(props.clientId), step } })
 }
 
 async function submit() {
@@ -277,7 +307,9 @@ onMounted(load)
         <span class="chip hint">零散记录整段粘进来，AI 拆成候选；从资料库抽也可以</span>
       </div>
       <div class="bar-actions">
-        <el-button @click="openImport">AI 需求导入</el-button>
+        <el-button type="primary" plain @click="goIntake('collect')">需求收集 / 语音导入</el-button>
+        <el-button @click="goIntake('proposal')">AI 撰写报价方案</el-button>
+        <el-button @click="openImport">快速粘贴拆分</el-button>
         <el-button :loading="suggesting" @click="suggest">从资料库抽取</el-button>
         <el-button type="primary" @click="openCreate">新建需求</el-button>
       </div>
@@ -287,7 +319,7 @@ onMounted(load)
       <div class="filters">
         <el-input
           v-model="keyword"
-          placeholder="搜索标题 / 详情"
+          placeholder="搜索标题 / 问题点 / 分类 / 详情"
           clearable
           class="search"
           @keyup.enter="load"
@@ -304,52 +336,86 @@ onMounted(load)
         <el-button @click="load">刷新</el-button>
       </div>
 
-      <el-table v-if="rows.length" v-loading="loading" :data="rows" :row-style="{ height: '48px' }">
-        <el-table-column label="需求" min-width="240">
+      <el-table v-if="rows.length" v-loading="loading" :data="rows" :row-style="{ height: '54px', cursor: 'pointer' }" @row-click="openEdit">
+        <el-table-column label="业务归类" width="110">
           <template #default="{ row }">
-            <div class="req-title">{{ row.title }}</div>
-            <div v-if="row.detail" class="req-detail">{{ row.detail }}</div>
+            <span class="pill pill-cat">{{ row.category || '未分类' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="类型" width="80">
+        <el-table-column label="需求 & 对应问题点" min-width="280">
+          <template #default="{ row }">
+            <div class="req-title">
+              {{ row.title }}
+              <span v-if="qaRounds(row)" class="pill pill-ai">AI深化{{ qaRounds(row) }}轮</span>
+            </div>
+            <div v-if="row.painPoint" class="req-pain">问题点：{{ row.painPoint }}</div>
+            <div v-else-if="row.detail" class="req-detail">{{ row.detail }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="人日" width="72" align="right">
+          <template #default="{ row }"><span class="num">{{ row.workDays ?? '—' }}</span></template>
+        </el-table-column>
+        <el-table-column label="类型" width="76">
           <template #default="{ row }">
             <span class="pill" :class="'pill-' + typeTone(row.reqType)">{{ labelOf(TYPES, row.reqType) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="优先级" width="86">
+        <el-table-column label="优先级" width="76">
           <template #default="{ row }">
             <span class="prio" :class="'prio-' + priorityTone(row.priority)">{{ labelOf(PRIORITY, row.priority) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="96">
+        <el-table-column label="状态" width="88">
           <template #default="{ row }">
             <span class="pill" :class="'pill-' + statusTone(row.status)">{{ labelOf(STATUS, row.status) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="更新时间" width="110">
+        <el-table-column label="更新时间" width="104">
           <template #default="{ row }"><span class="num dim">{{ fmtDate(row.updatedAt) }}</span></template>
         </el-table-column>
-        <el-table-column label="操作" width="120" align="right">
+        <el-table-column label="操作" width="160" align="right">
           <template #default="{ row }">
-            <el-button text size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button text size="small" @click="remove(row)">删除</el-button>
+            <el-button text size="small" type="primary" @click.stop="openEdit(row)">AI 深化修正</el-button>
+            <el-button text size="small" @click.stop="remove(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
       <el-empty v-else v-loading="loading" description="还没有需求条目" :image-size="70">
         <div class="empty-actions">
-          <el-button type="primary" @click="openImport">粘贴调研记录，AI 拆分</el-button>
+          <el-button type="primary" @click="goIntake('collect')">前往需求收集工作台</el-button>
+          <el-button @click="openImport">粘贴调研记录，AI 拆分</el-button>
           <el-button @click="suggest">从资料库抽取</el-button>
           <el-button @click="openCreate">手工新建</el-button>
         </div>
       </el-empty>
     </section>
 
-    <!-- 新建 / 编辑 -->
-    <el-dialog v-model="dialog" :title="form.id ? '编辑需求' : '新建需求'" width="560px">
+    <RequirementRefineDrawer
+      v-model="refineOpen"
+      :requirement="activeReq"
+      :projects="projects"
+      :categories="categories"
+      @saved="onRefined"
+    />
+
+    <!-- 新建 -->
+    <el-dialog v-model="dialog" :title="form.id ? '编辑需求' : '新建需求'" width="580px">
       <el-form label-position="top" class="form">
+        <div class="form-grid">
+          <el-form-item label="业务归类">
+            <el-select v-model="form.category" filterable allow-create default-first-option placeholder="例如：报价下单 / 生产排程" style="width: 100%">
+              <el-option v-for="c in categories" :key="c" :label="c" :value="c" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="预估人日">
+            <el-input-number v-model="form.workDays" :min="0" :max="999" :step="0.5" :precision="1" controls-position="right" style="width: 100%" />
+          </el-form-item>
+        </div>
         <el-form-item label="标题" required>
           <el-input v-model="form.title" maxlength="300" placeholder="一句话说清要做什么" />
+        </el-form-item>
+        <el-form-item label="对应客户问题点">
+          <el-input v-model="form.painPoint" type="textarea" :rows="2" placeholder="客户当前遇到什么卡点或痛点" />
         </el-form-item>
         <el-form-item label="详情">
           <el-input v-model="form.detail" type="textarea" :rows="3" placeholder="具体要求、边界、验收口径" />
@@ -510,7 +576,11 @@ onMounted(load)
 .search { width: 260px; }
 .status { width: 140px; }
 
-.req-title { font-size: 13.5px; color: var(--ant-text); }
+.req-title { font-size: 13.5px; color: var(--ant-text); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.req-pain {
+  font-size: 12px; color: #ad4e00; margin-top: 2px;
+  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+}
 .req-detail {
   font-size: 12.5px; color: var(--ant-text-tertiary); margin-top: 2px;
   display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
@@ -521,6 +591,8 @@ onMounted(load)
   display: inline-block; font-size: 12px; line-height: 20px; padding: 0 8px; border-radius: 4px;
   border: 1px solid transparent;
 }
+.pill-cat { background: #f0f5ff; color: #1d39c4; border-color: #d6e4ff; }
+.pill-ai { background: var(--ant-primary-bg); color: var(--ant-primary-active); border-color: var(--ant-primary-border); font-size: 11px; line-height: 18px; padding: 0 5px; }
 .pill-new { background: var(--ant-primary-bg); color: var(--ant-primary-active); border-color: var(--ant-primary-border); }
 .pill-change { background: var(--ant-warning-bg); color: #ad6800; border-color: var(--ant-warning-border); }
 .pill-defect { background: var(--ant-error-bg); color: #a8071a; border-color: var(--ant-error-border); }

@@ -27,6 +27,11 @@ public class Requirement {
     private String dropReason;
     private LocalDate expectedDate;
     private BigDecimal workDays;
+    private String category;
+    private String painPoint;
+    private String acceptanceCriteria;
+    private Long intakeId;
+    private String qaHistoryJson;
     private Long createdBy;
     private Long updatedBy;
     private OffsetDateTime createdAt;
@@ -58,6 +63,16 @@ public class Requirement {
     public void setExpectedDate(LocalDate expectedDate) { this.expectedDate = expectedDate; }
     public BigDecimal getWorkDays() { return workDays; }
     public void setWorkDays(BigDecimal workDays) { this.workDays = workDays; }
+    public String getCategory() { return category; }
+    public void setCategory(String category) { this.category = category; }
+    public String getPainPoint() { return painPoint; }
+    public void setPainPoint(String painPoint) { this.painPoint = painPoint; }
+    public String getAcceptanceCriteria() { return acceptanceCriteria; }
+    public void setAcceptanceCriteria(String acceptanceCriteria) { this.acceptanceCriteria = acceptanceCriteria; }
+    public Long getIntakeId() { return intakeId; }
+    public void setIntakeId(Long intakeId) { this.intakeId = intakeId; }
+    public String getQaHistoryJson() { return qaHistoryJson; }
+    public void setQaHistoryJson(String qaHistoryJson) { this.qaHistoryJson = qaHistoryJson; }
     public Long getCreatedBy() { return createdBy; }
     public void setCreatedBy(Long createdBy) { this.createdBy = createdBy; }
     public Long getUpdatedBy() { return updatedBy; }

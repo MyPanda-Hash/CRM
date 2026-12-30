@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth'
 import CodeTab from '@/components/CodeTab.vue'
 import ClientProfileTab from '@/components/ClientProfileTab.vue'
 import RequirementTab from '@/components/RequirementTab.vue'
+import ContractTab from '@/components/ContractTab.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -15,7 +16,7 @@ const auth = useAuthStore()
 const clientId = computed(() => Number(route.params.id))
 const client = ref(null)
 const loading = ref(true)
-const activeTab = ref('overview')
+const activeTab = ref(String(route.query.tab || 'overview'))
 
 const projects = ref([])
 const repos = ref([])
@@ -320,7 +321,12 @@ onMounted(async () => { await load(); await loadAiStatus() })
             </p>
           </div>
         </div>
-        <el-button @click="router.push('/clients')"><el-icon><ArrowLeft /></el-icon> 返回</el-button>
+        <div style="display: flex; gap: 8px">
+          <el-button type="primary" plain @click="router.push({ path: '/intake', query: { clientId: String(clientId) } })">
+            <el-icon><EditPen /></el-icon> 需求收集与方案
+          </el-button>
+          <el-button @click="router.push('/clients')"><el-icon><ArrowLeft /></el-icon> 返回</el-button>
+        </div>
       </header>
 
       <div class="stats">
@@ -472,6 +478,10 @@ onMounted(async () => { await load(); await loadAiStatus() })
 
         <el-tab-pane label="需求" name="requirements">
           <RequirementTab :client-id="clientId" :projects="projects" @changed="load" />
+        </el-tab-pane>
+
+        <el-tab-pane label="合同" name="contracts">
+          <ContractTab :client-id="clientId" :projects="projects" />
         </el-tab-pane>
 
         <el-tab-pane label="AI 对话" name="chat">
