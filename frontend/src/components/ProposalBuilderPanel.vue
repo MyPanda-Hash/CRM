@@ -18,7 +18,7 @@ const props = defineProps({
   aiEnabled: { type: Boolean, default: true }
 })
 
-const emit = defineEmits(['changed', 'contract-created', 'open-templates'])
+const emit = defineEmits(['changed', 'contract-created', 'open-templates', 'view-contracts'])
 const router = useRouter()
 
 const STATUS_OPTS = [
@@ -722,7 +722,8 @@ async function submitCreateContract() {
 }
 
 function goClientContracts() {
-  router.push({ path: `/clients/${props.clientId}`, query: { tab: 'contracts' } })
+  emit('view-contracts')
+  router.push({ path: `/clients/${props.clientId}`, query: { tab: 'documents', sub: 'contracts' } })
 }
 
 function fmtMoney(v) {
@@ -945,17 +946,9 @@ function statusLabel(s) {
             </div>
             <span v-if="form.model" class="dim">生成模型：{{ form.model }}</span>
           </div>
-          <div class="grid-2">
-            <div>
-              <label class="fld-label">方案标题</label>
-              <el-input v-model="form.title" maxlength="300" />
-            </div>
-            <div>
-              <label class="fld-label">关联项目（转合同时带入）</label>
-              <el-select v-model="form.projectId" clearable placeholder="不指定" style="width: 100%">
-                <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
-              </el-select>
-            </div>
+          <div>
+            <label class="fld-label">方案标题</label>
+            <el-input v-model="form.title" maxlength="300" />
           </div>
           <div class="grid-2 mt-10">
             <div>
@@ -1447,23 +1440,16 @@ function statusLabel(s) {
     <!-- AI 撰写新方案弹窗（支持选模板 + 勾选同步输出） -->
     <el-dialog v-model="genDialog" title="AI 按 PMP 模板撰写方案（双版本 + 结构图 + PPT）" width="720px" top="5vh">
       <el-form label-position="top">
-        <div class="grid-2">
-          <el-form-item label="选用方案模板">
-            <el-select v-model="genForm.templateId" placeholder="默认 PMP 标准模板" style="width: 100%" @change="onTemplatePick">
-              <el-option
-                v-for="t in templates"
-                :key="t.id"
-                :label="`${t.name}${t.isDefault ? '（默认）' : ''}`"
-                :value="t.id"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="关联项目（可选）">
-            <el-select v-model="genForm.projectId" clearable placeholder="不指定" style="width: 100%">
-              <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
-            </el-select>
-          </el-form-item>
-        </div>
+        <el-form-item label="选用方案模板">
+          <el-select v-model="genForm.templateId" placeholder="默认 PMP 标准模板" style="width: 100%" @change="onTemplatePick">
+            <el-option
+              v-for="t in templates"
+              :key="t.id"
+              :label="`${t.name}${t.isDefault ? '（默认）' : ''}`"
+              :value="t.id"
+            />
+          </el-select>
+        </el-form-item>
 
         <el-form-item label="方案标题">
           <el-input v-model="genForm.title" maxlength="300" />
@@ -1527,11 +1513,6 @@ function statusLabel(s) {
       <el-form label-position="top">
         <el-form-item label="合同标题" required>
           <el-input v-model="contractForm.title" maxlength="300" />
-        </el-form-item>
-        <el-form-item label="关联项目">
-          <el-select v-model="contractForm.projectId" clearable placeholder="不指定" style="width: 100%">
-            <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
-          </el-select>
         </el-form-item>
         <div class="grid-2">
           <el-form-item label="预计开始日期">

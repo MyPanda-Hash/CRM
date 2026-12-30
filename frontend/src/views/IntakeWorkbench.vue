@@ -2,24 +2,31 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { clientApi, intakeApi, projectApi, proposalApi, requirementApi } from '@/api'
+import { clientApi, intakeApi, proposalApi, requirementApi } from '@/api'
 import IntakeCollectPanel from '@/components/IntakeCollectPanel.vue'
 import RequirementRefineDrawer from '@/components/RequirementRefineDrawer.vue'
 import ProposalBuilderPanel from '@/components/ProposalBuilderPanel.vue'
 import ProposalTemplateManager from '@/components/ProposalTemplateManager.vue'
 
+const props = defineProps({
+  embeddedClientId: { type: Number, default: null },
+  embeddedClientName: { type: String, default: '' },
+  initialStep: { type: String, default: 'collect' }
+})
+
+const emit = defineEmits(['changed', 'view-contracts'])
+
 const route = useRoute()
 const router = useRouter()
 
+const isEmbedded = computed(() => Boolean(props.embeddedClientId))
 const clients = ref([])
 const loadingClients = ref(false)
-const selectedClientId = ref(null)
-const projects = ref([])
-const selectedProjectId = ref(null)
+const selectedClientId = ref(props.embeddedClientId || null)
 const capabilities = ref({ aiEnabled: true, aiModel: '', asrEnabled: false, asrModel: '' })
 
 // 三步闭环：collect | open | proposal
-const step = ref('collect')
+const step = ref(['collect', 'open', 'proposal'].includes(props.initialStep) ? props.initialStep : 'collect')
 const templateDrawerOpen = ref(false)
 
 // 开放需求池状态
@@ -44,9 +51,12 @@ const createForm = ref({})
 const proposalCount = ref(0)
 const proposalRef = ref(null)
 
-const currentClient = computed(() =>
-  clients.value.find((c) => c.id === selectedClientId.value) || null
-)
+const currentClient = computed(() => {
+  if (isEmbedded.value) {
+    return { id: props.embeddedClientId, name: props.embeddedClientName }
+  }
+  return clients.value.find((c) => c.id === selectedClientId.value) || null
+})
 
 const openRequirements = computed(() =>
   requirements.value.filter((r) => !['DONE', 'DROPPED', 'CLOSED', 'DELIVERED'].includes(r.status))
@@ -67,7 +77,6 @@ const filteredReqs = computed(() => {
     if (reqStatusScope.value === 'DONE' && r.status !== 'DONE') return false
     if (reqStatusScope.value === 'DROPPED' && r.status !== 'DROPPED') return false
     if (reqCategoryFilter.value && (r.category || '未分类') !== reqCategoryFilter.value) return false
-    if (selectedProjectId.value && r.projectId !== selectedProjectId.value) return false
     if (kw) {
       const hay = `${r.title || ''} ${r.painPoint || ''} ${r.detail || ''} ${r.category || ''}`.toLowerCase()
       if (!hay.includes(kw)) return false
@@ -94,23 +103,36 @@ const totalOpenDays = computed(() =>
   Math.round(openRequirements.value.reduce((acc, r) => acc + Number(r.workDays || 0), 0) * 10) / 10
 )
 
+function notifyParentCounts() {
+  emit('changed', {
+    openCount: openRequirements.value.length,
+    proposalCount: proposalCount.value
+  })
+}
+
 async function init() {
   loadingClients.value = true
   try {
-    const [list, caps] = await Promise.all([
-      clientApi.list(),
-      intakeApi.capabilities().catch(() => ({ aiEnabled: false, aiModel: '', asrEnabled: false }))
-    ])
-    clients.value = list || []
+    const caps = await intakeApi.capabilities().catch(() => ({ aiEnabled: false, aiModel: '', asrEnabled: false }))
     capabilities.value = caps
-    const qClient = Number(route.query.clientId)
-    if (qClient && clients.value.some((c) => c.id === qClient)) {
-      selectedClientId.value = qClient
-    } else if (clients.value.length) {
-      selectedClientId.value = clients.value[0].id
-    }
-    if (['collect', 'open', 'proposal'].includes(String(route.query.step || ''))) {
-      step.value = String(route.query.step)
+    if (isEmbedded.value) {
+      selectedClientId.value = props.embeddedClientId
+      if (['collect', 'open', 'proposal'].includes(props.initialStep)) {
+        step.value = props.initialStep
+      }
+      await loadClientData(props.embeddedClientId)
+    } else {
+      const list = await clientApi.list()
+      clients.value = list || []
+      const qClient = Number(route.query.clientId)
+      if (qClient && clients.value.some((c) => c.id === qClient)) {
+        selectedClientId.value = qClient
+      } else if (clients.value.length) {
+        selectedClientId.value = clients.value[0].id
+      }
+      if (['collect', 'open', 'proposal'].includes(String(route.query.step || ''))) {
+        step.value = String(route.query.step)
+      }
     }
   } catch (e) {
     ElMessage.error(e.message)
@@ -119,14 +141,27 @@ async function init() {
   }
 }
 
+watch(
+  () => props.embeddedClientId,
+  (cid) => {
+    if (cid) selectedClientId.value = cid
+  }
+)
+
+watch(
+  () => props.initialStep,
+  (s) => {
+    if (['collect', 'open', 'proposal'].includes(s)) step.value = s
+  }
+)
+
 watch(selectedClientId, async (cid) => {
-  selectedProjectId.value = null
   selectedReqIds.value = []
   reqCategoryFilter.value = ''
   if (!cid) {
-    projects.value = []
     requirements.value = []
     proposalCount.value = 0
+    notifyParentCounts()
     return
   }
   await loadClientData(cid)
@@ -135,14 +170,13 @@ watch(selectedClientId, async (cid) => {
 async function loadClientData(cid) {
   loadingReqs.value = true
   try {
-    const [ps, reqs, propsList] = await Promise.all([
-      projectApi.list(cid).catch(() => []),
+    const [reqs, propsList] = await Promise.all([
       requirementApi.list(cid),
       proposalApi.list(cid).catch(() => [])
     ])
-    projects.value = ps || []
     requirements.value = reqs || []
     proposalCount.value = (propsList || []).length
+    notifyParentCounts()
   } catch (e) {
     ElMessage.error(e.message)
   } finally {
@@ -155,11 +189,17 @@ async function reloadReqs() {
   loadingReqs.value = true
   try {
     requirements.value = await requirementApi.list(selectedClientId.value)
+    notifyParentCounts()
   } catch (e) {
     ElMessage.error(e.message)
   } finally {
     loadingReqs.value = false
   }
+}
+
+function onProposalCountChanged(n) {
+  proposalCount.value = n
+  notifyParentCounts()
 }
 
 async function onCommitted(created) {
@@ -226,7 +266,7 @@ function jumpToProposalWithSelection() {
 function openCreateReq() {
   createForm.value = {
     clientId: selectedClientId.value,
-    projectId: selectedProjectId.value || null,
+    projectId: null,
     category: reqCategoryFilter.value || '通用业务',
     title: '',
     painPoint: '',
@@ -287,9 +327,9 @@ onMounted(init)
 </script>
 
 <template>
-  <div class="workbench" v-loading="loadingClients">
-    <!-- 顶部上下文栏：无外框卡片堆叠，突出「当前客户」这一核心锚点 -->
-    <header class="wb-header">
+  <div class="workbench" :class="{ embedded: isEmbedded }" v-loading="loadingClients">
+    <!-- 独立路由模式才显示顶部客户切换栏；嵌入客户详情页时直接由客户上下文承载 -->
+    <header v-if="!isEmbedded" class="wb-header">
       <div class="wb-identity">
         <div class="client-switcher">
           <label for="wb-client" class="visually-hidden">选择当前客户</label>
@@ -306,18 +346,6 @@ onMounted(init)
               :label="`${c.name}${c.industry ? ' · ' + c.industry : ''}`"
               :value="c.id"
             />
-          </el-select>
-
-          <label v-if="selectedClientId && projects.length" for="wb-proj" class="visually-hidden">筛选所属项目</label>
-          <el-select
-            v-if="selectedClientId && projects.length"
-            id="wb-proj"
-            v-model="selectedProjectId"
-            clearable
-            placeholder="全部项目"
-            class="proj-select"
-          >
-            <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
         </div>
 
@@ -351,55 +379,66 @@ onMounted(init)
     <el-empty v-if="!selectedClientId && !loadingClients" description="暂无可用客户，请先新建客户或联系管理员授权" />
 
     <template v-if="selectedClientId">
-      <!-- 精简三步流程切换条：单行清晰，去冗余副标题噪音 -->
-      <nav aria-label="售前需求与方案工作流" class="step-track">
-        <button
-          type="button"
-          class="step-item"
-          :class="{ active: step === 'collect' }"
-          :aria-current="step === 'collect' ? 'step' : undefined"
-          @click="step = 'collect'"
-        >
-          <span class="step-index num">01</span>
-          <span class="step-label">收集与分析</span>
-        </button>
+      <!-- 三步流程切换条 + 嵌入模式下的右侧轻统计与模板入口 -->
+      <div class="step-row">
+        <nav aria-label="售前需求与方案工作流" class="step-track">
+          <button
+            type="button"
+            class="step-item"
+            :class="{ active: step === 'collect' }"
+            :aria-current="step === 'collect' ? 'step' : undefined"
+            @click="step = 'collect'"
+          >
+            <span class="step-index num">01</span>
+            <span class="step-label">收集与分析</span>
+          </button>
 
-        <span class="step-divider" aria-hidden="true" />
+          <span class="step-divider" aria-hidden="true" />
 
-        <button
-          type="button"
-          class="step-item"
-          :class="{ active: step === 'open' }"
-          :aria-current="step === 'open' ? 'step' : undefined"
-          @click="step = 'open'"
-        >
-          <span class="step-index num">02</span>
-          <span class="step-label">开放需求池</span>
-          <span v-if="openRequirements.length" class="step-count num">{{ openRequirements.length }}</span>
-        </button>
+          <button
+            type="button"
+            class="step-item"
+            :class="{ active: step === 'open' }"
+            :aria-current="step === 'open' ? 'step' : undefined"
+            @click="step = 'open'"
+          >
+            <span class="step-index num">02</span>
+            <span class="step-label">开放需求池</span>
+            <span v-if="openRequirements.length" class="step-count num">{{ openRequirements.length }}</span>
+          </button>
 
-        <span class="step-divider" aria-hidden="true" />
+          <span class="step-divider" aria-hidden="true" />
 
-        <button
-          type="button"
-          class="step-item"
-          :class="{ active: step === 'proposal' }"
-          :aria-current="step === 'proposal' ? 'step' : undefined"
-          @click="step = 'proposal'"
-        >
-          <span class="step-index num">03</span>
-          <span class="step-label">方案与报价</span>
-          <span v-if="proposalCount" class="step-count num">{{ proposalCount }}</span>
-        </button>
-      </nav>
+          <button
+            type="button"
+            class="step-item"
+            :class="{ active: step === 'proposal' }"
+            :aria-current="step === 'proposal' ? 'step' : undefined"
+            @click="step = 'proposal'"
+          >
+            <span class="step-index num">03</span>
+            <span class="step-label">方案与报价</span>
+            <span v-if="proposalCount" class="step-count num">{{ proposalCount }}</span>
+          </button>
+        </nav>
+
+        <div v-if="isEmbedded" class="embedded-meta">
+          <div class="wb-metrics">
+            <span>开放需求 <strong class="num">{{ openRequirements.length }}</strong> 条</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span>预估 <strong class="num">{{ totalOpenDays }}</strong> 人日</span>
+          </div>
+          <el-button size="small" plain @click="templateDrawerOpen = true">
+            <el-icon><Setting /></el-icon> 方案模板
+          </el-button>
+        </div>
+      </div>
 
       <!-- Step 1：信息收集与 AI 分析 -->
       <IntakeCollectPanel
         v-show="step === 'collect'"
         :client-id="selectedClientId"
         :client-name="currentClient?.name || ''"
-        :project-id="selectedProjectId"
-        :projects="projects"
         :capabilities="capabilities"
         @committed="onCommitted"
       />
@@ -407,7 +446,8 @@ onMounted(init)
       <!-- Step 2：开放需求池与 AI 深化 -->
       <section v-show="step === 'open'" class="open-section">
         <div class="surface toolbar">
-          <search class="filter-group">
+          <!-- 使用 role="search" 容器，避免与全局 Element Plus Search 图标组件重名冲突 -->
+          <div role="search" class="filter-group">
             <el-input
               v-model="reqKeyword"
               placeholder="搜索标题、问题点或分类"
@@ -430,7 +470,7 @@ onMounted(init)
               <el-radio-button value="group">分组</el-radio-button>
               <el-radio-button value="list">列表</el-radio-button>
             </el-radio-group>
-          </search>
+          </div>
 
           <div class="tool-actions">
             <el-button size="small" text @click="selectAllFiltered">
@@ -565,13 +605,12 @@ onMounted(init)
         ref="proposalRef"
         :client-id="selectedClientId"
         :client-name="currentClient?.name || ''"
-        :project-id="selectedProjectId"
-        :projects="projects"
         :open-requirements="openRequirements"
         :preselected-req-ids="selectedReqIds"
         :ai-enabled="capabilities.aiEnabled"
-        @changed="(n) => (proposalCount = n)"
+        @changed="onProposalCountChanged"
         @open-templates="templateDrawerOpen = true"
+        @view-contracts="emit('view-contracts')"
       />
     </template>
 
@@ -585,7 +624,6 @@ onMounted(init)
     <RequirementRefineDrawer
       v-model="refineOpen"
       :requirement="activeReq"
-      :projects="projects"
       :categories="allCategories"
       :ai-enabled="capabilities.aiEnabled"
       @saved="onReqSaved"
@@ -634,6 +672,27 @@ onMounted(init)
   flex-direction: column;
   gap: 18px;
   padding-block: 4px 24px;
+}
+
+.workbench.embedded {
+  max-inline-size: none;
+  padding-block: 0 12px;
+  gap: 16px;
+}
+
+.step-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.embedded-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
 }
 
 /* 顶部客户上下文：无冗余卡片盒，与背景自然融合 */

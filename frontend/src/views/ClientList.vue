@@ -79,7 +79,7 @@ async function purgeClient(c) {
   let value
   try {
     const r = await ElMessageBox.prompt(
-      `永久删除会把该客户的项目、资料、代码仓库、AI 会话一起物理删除，磁盘文件也会清理，无法恢复。\n请输入客户名称「${c.name}」确认：`,
+      `永久删除会把该客户的需求、方案、资料、合同与代码仓库一起物理删除，磁盘文件也会清理，无法恢复。\n请输入客户名称「${c.name}」确认：`,
       '永久删除（不可恢复）',
       {
         type: 'error',

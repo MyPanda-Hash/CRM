@@ -12,25 +12,38 @@ const router = useRouter()
 
 const profileOpen = ref(false)
 
-const menus = computed(() => {
-  const items = [
-    { path: '/clients', label: '客户', icon: 'OfficeBuilding' },
-    { path: '/intake', label: '需求收集', icon: 'EditPen' },
-    { path: '/projects', label: '项目', icon: 'Folder' },
-    { path: '/highlights', label: '代码库', icon: 'Collection' }
+const menuGroups = computed(() => {
+  const groups = [
+    {
+      title: '客户需求管理',
+      items: [
+        { path: '/clients', label: '客户管理', icon: 'OfficeBuilding' }
+      ]
+    },
+    {
+      title: '代码管理',
+      items: [
+        { path: '/highlights', label: '公共代码库', icon: 'Collection' },
+        { path: '/code-repos', label: '客户代码仓库', icon: 'Files' }
+      ]
+    }
   ]
   if (auth.isAdmin) {
-    items.push({ path: '/users', label: '成员', icon: 'User' })
-    items.push({ path: '/ai-config', label: '模型配置', icon: 'MagicStick' })
+    groups.push({
+      title: '系统设置',
+      items: [
+        { path: '/users', label: '成员管理', icon: 'User' },
+        { path: '/ai-config', label: '模型配置', icon: 'MagicStick' }
+      ]
+    })
   }
-  return items
+  return groups
 })
 
 const activePath = computed(() => {
   if (route.path.startsWith('/clients')) return '/clients'
-  if (route.path.startsWith('/intake')) return '/intake'
-  if (route.path.startsWith('/projects')) return '/projects'
   if (route.path.startsWith('/highlights')) return '/highlights'
+  if (route.path.startsWith('/code-repos')) return '/code-repos'
   return route.path
 })
 
@@ -72,21 +85,25 @@ async function onAccountCommand(cmd) {
         <PandaLogo :size="30" tone="light" />
         <div class="brand-text">
           <span class="brand-name">Panda Crm</span>
-          <span class="brand-sub">客户交付中枢</span>
+          <span class="brand-sub">客户与代码交付中枢</span>
         </div>
       </div>
 
-      <nav class="nav">
-        <router-link
-          v-for="m in menus"
-          :key="m.path"
-          :to="m.path"
-          class="nav-item"
-          :class="{ active: activePath === m.path }"
-        >
-          <el-icon><component :is="m.icon" /></el-icon>
-          <span>{{ m.label }}</span>
-        </router-link>
+      <nav class="nav" aria-label="主导航">
+        <div v-for="group in menuGroups" :key="group.title" class="nav-group">
+          <div class="nav-group-label">{{ group.title }}</div>
+          <router-link
+            v-for="m in group.items"
+            :key="m.path"
+            :to="m.path"
+            class="nav-item"
+            :class="{ active: activePath === m.path }"
+            :aria-current="activePath === m.path ? 'page' : undefined"
+          >
+            <el-icon><component :is="m.icon" /></el-icon>
+            <span>{{ m.label }}</span>
+          </router-link>
+        </div>
       </nav>
 
       <el-dropdown
@@ -155,12 +172,21 @@ async function onAccountCommand(cmd) {
   padding: 14px 10px 10px;
 }
 
-.brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px 18px; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px 16px; }
 .brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .brand-name { font-size: 14px; font-weight: 650; color: #eef3fb; letter-spacing: 0.2px; }
 .brand-sub { font-size: 11px; color: rgba(255, 255, 255, 0.45); letter-spacing: 0.4px; }
 
-.nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+.nav { display: flex; flex-direction: column; gap: 14px; flex: 1; overflow-y: auto; }
+.nav-group { display: flex; flex-direction: column; gap: 3px; }
+.nav-group-label {
+  padding: 4px 10px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.38);
+  user-select: none;
+}
 
 .nav-item {
   display: flex;
@@ -227,7 +253,7 @@ async function onAccountCommand(cmd) {
 
 @media (max-width: 768px) {
   .sidebar { width: 64px; flex-basis: 64px; padding: 12px 8px 8px; }
-  .brand-text, .nav-item span, .account-info, .account-caret { display: none; }
+  .brand-text, .nav-group-label, .nav-item span, .account-info, .account-caret { display: none; }
   .brand { justify-content: center; padding-bottom: 14px; }
   .nav-item { justify-content: center; }
   .account-trigger { justify-content: center; }

@@ -2,105 +2,95 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { clientApi, projectApi, repoApi, documentApi, aiApi } from '@/api'
-import { useAuthStore } from '@/stores/auth'
+import { aiApi, clientApi, contractApi, documentApi, proposalApi, repoApi, requirementApi } from '@/api'
 import CodeTab from '@/components/CodeTab.vue'
 import ClientProfileTab from '@/components/ClientProfileTab.vue'
 import ClientNotesTab from '@/components/ClientNotesTab.vue'
-import RequirementTab from '@/components/RequirementTab.vue'
 import ContractTab from '@/components/ContractTab.vue'
+import IntakeWorkbench from '@/views/IntakeWorkbench.vue'
 
 const route = useRoute()
 const router = useRouter()
-const auth = useAuthStore()
 
 const clientId = computed(() => Number(route.params.id))
 const client = ref(null)
 const loading = ref(true)
-const activeTab = ref(String(route.query.tab || 'overview'))
 
-const projects = ref([])
+// 兼容旧链接参数映射（profile -> overview, contracts -> documents/contracts, requirements -> intake/open）
+function resolveTabFromQuery(q) {
+  const raw = String(q?.tab || 'overview')
+  if (raw === 'profile' || raw === 'projects' || raw === 'chat') return 'overview'
+  if (raw === 'contracts') return 'documents'
+  if (raw === 'requirements') return 'intake'
+  if (['overview', 'intake', 'documents', 'notes', 'repos', 'ai'].includes(raw)) return raw
+  return 'overview'
+}
+
+function resolveDocSubFromQuery(q) {
+  if (q?.tab === 'contracts' || q?.sub === 'contracts') return 'contracts'
+  return 'files'
+}
+
+function resolveIntakeStepFromQuery(q) {
+  if (q?.tab === 'requirements') return 'open'
+  if (['collect', 'open', 'proposal'].includes(String(q?.step || ''))) return String(q.step)
+  return 'collect'
+}
+
+const activeTab = ref(resolveTabFromQuery(route.query))
+const docSubTab = ref(resolveDocSubFromQuery(route.query))
+const intakeStep = ref(resolveIntakeStepFromQuery(route.query))
+
 const repos = ref([])
 const documents = ref([])
-
-const chatFrame = ref(null)
-const chatSrc = ref('')
-const chatNonce = ref(0)
-
-/** 打开对话前把客户 id 写进 cookie —— chat-demo 的请求路径是构建期固定的，
-    没法按客户改 URL，所以用同源 cookie 传递。 */
-function prepareChat() {
-  // 客户 id 走 cookie：chat-demo 的请求路径是构建期固定的，没法改 URL
-  document.cookie = `crm_client=${clientId.value}; path=/; max-age=86400; SameSite=Lax`
-  // chat-demo 从 localStorage['chat-demo:api-key'] 取凭证；同源可直接写，
-  // 放的是 CRM 的 JWT，不是上游模型 key（key 只在服务端）
-  const token = localStorage.getItem('crm_token')
-  if (token) {
-    localStorage.setItem('chat-demo:api-key', token)
-    localStorage.setItem('mes_token', token)
-  }
-  // chat-demo 的侧栏页头从 mes_user 读名字，不写就会显示「未登录」
-  try {
-    localStorage.setItem('mes_user', JSON.stringify({
-      userName: auth.username,
-      displayName: auth.displayName,
-      realName: auth.displayName
-    }))
-  } catch { /* 存储不可用时忽略 */ }
-  chatSrc.value = `/chat/?v=${++chatNonce.value}`
-}
-
-/**
- * iframe 加载后，隐藏 chat-demo 侧栏里 CRM 用不上的入口，并适配移动端按钮触控区。
- */
-function onChatLoad() {
-  const f = chatFrame.value
-  const doc = f?.contentDocument
-  if (!doc || !doc.head || doc.getElementById('crm-chat-cleanup')) return
-
-  const style = doc.createElement('style')
-  style.id = 'crm-chat-cleanup'
-  style.textContent = `nav[class*="wbNav"], [class*="wbNav"] { display: none !important; }
-@media (max-width: 520px) {
-  button[aria-label="发送"], button[aria-label="语音输入"], button[aria-label="上传文件"],
-  button[aria-label="命令与插件"], button[aria-label="深度思考"], button[aria-label="智能搜索"] {
-    min-width: 44px !important;
-    min-height: 44px !important;
-  }
-}`
-  doc.head.appendChild(style)
-}
-
-function reloadChat() {
-  prepareChat()
-}
-
-watch(activeTab, (v) => {
-  if (v === 'chat' && !chatSrc.value) prepareChat()
-})
+const contractCount = ref(0)
+const openReqCount = ref(0)
+const proposalCount = ref(0)
+const contractRef = ref(null)
 
 const aiEnabled = ref(false)
 const aiModel = ref('')
 const aiState = reactive({ analyzing: false, analysis: '' })
 const aiSummary = reactive({ docId: null, loading: false, text: '' })
 
+watch(
+  () => route.query,
+  (q) => {
+    if (q?.tab) activeTab.value = resolveTabFromQuery(q)
+    if (q?.tab === 'contracts' || q?.sub) docSubTab.value = resolveDocSubFromQuery(q)
+    if (q?.step || q?.tab === 'requirements') intakeStep.value = resolveIntakeStepFromQuery(q)
+  }
+)
+
+watch(clientId, async (id, prev) => {
+  if (id && id !== prev) {
+    await load()
+  }
+})
+
 async function load() {
   loading.value = true
   try {
-    const [c, ps, rp, dc] = await Promise.all([
+    const [c, rp, dc, cts, reqs, propsList] = await Promise.all([
       clientApi.get(clientId.value),
-      projectApi.list(clientId.value),
       repoApi.list(clientId.value).catch(() => []),
-      documentApi.list(clientId.value).catch(() => [])
+      documentApi.list(clientId.value).catch(() => []),
+      contractApi.list(clientId.value).catch(() => []),
+      requirementApi.list(clientId.value).catch(() => []),
+      proposalApi.list(clientId.value).catch(() => [])
     ])
     client.value = c
-    projects.value = ps
-    repos.value = rp
-    documents.value = dc
+    repos.value = rp || []
+    documents.value = dc || []
+    contractCount.value = (cts || []).length
+    openReqCount.value = (reqs || []).filter((r) => !['DONE', 'DROPPED', 'CLOSED', 'DELIVERED'].includes(r.status)).length
+    proposalCount.value = (propsList || []).length
   } catch (e) {
     ElMessage.error(e.message)
     if (/无权|不存在/.test(e.message)) router.replace('/clients')
-  } finally { loading.value = false }
+  } finally {
+    loading.value = false
+  }
 }
 
 async function loadAiStatus() {
@@ -108,66 +98,56 @@ async function loadAiStatus() {
     const s = await aiApi.status()
     aiEnabled.value = s.enabled
     aiModel.value = s.model
-  } catch { aiEnabled.value = false }
-}
-
-// ===== 项目（客户内） =====
-const projDialog = ref(false)
-const projSaving = ref(false)
-const projForm = ref({})
-
-function openProject(row) {
-  projForm.value = row
-    ? { ...row }
-    : {
-        scope: 'CLIENT',
-        clientId: clientId.value,
-        name: '', phase: '', status: 'ACTIVE',
-        progress: 0, goLiveDate: null, remark: ''
-      }
-  projDialog.value = true
-}
-
-async function saveProject() {
-  if (!projForm.value.name?.trim()) { ElMessage.warning('请填写项目名称'); return }
-  projSaving.value = true
-  try {
-    if (projForm.value.id) await projectApi.update(projForm.value.id, projForm.value)
-    else await projectApi.create({ ...projForm.value, scope: 'CLIENT', clientId: clientId.value })
-    ElMessage.success('已保存')
-    projDialog.value = false
-    projects.value = await projectApi.list(clientId.value)
-  } catch (e) {
-    ElMessage.error(e.message)
-  } finally {
-    projSaving.value = false
+  } catch {
+    aiEnabled.value = false
   }
 }
 
-function goProject(p) { router.push(`/projects/${p.id}`) }
+function onIntakeChanged({ openCount, proposalCount: pCount }) {
+  if (typeof openCount === 'number') openReqCount.value = openCount
+  if (typeof pCount === 'number') proposalCount.value = pCount
+}
 
+function jumpIntake(stepName) {
+  intakeStep.value = stepName
+  activeTab.value = 'intake'
+}
+
+function goContractsInDocs() {
+  activeTab.value = 'documents'
+  docSubTab.value = 'contracts'
+  contractRef.value?.load?.()
+}
+
+// ===== 代码仓库新增/编辑 =====
 const rpDialog = ref(false)
 const rpForm = ref({})
 
 function openRepo(row) {
-  rpForm.value = row ? { ...row }
+  rpForm.value = row
+    ? { ...row }
     : { clientId: clientId.value, name: '', repoUrl: '', provider: 'GITEA', techStack: '', defaultBranch: 'main', shallowClone: false }
   rpDialog.value = true
 }
 
 async function saveRepo() {
-  if (!rpForm.value.name?.trim()) { ElMessage.warning('请填写仓库名称'); return }
+  if (!rpForm.value.name?.trim()) {
+    ElMessage.warning('请填写仓库名称')
+    return
+  }
   try {
     if (rpForm.value.id) await repoApi.update(rpForm.value.id, rpForm.value)
     else await repoApi.create(rpForm.value)
     ElMessage.success('已保存')
     rpDialog.value = false
     repos.value = await repoApi.list(clientId.value)
-  } catch (e) { ElMessage.error(e.message) }
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
 }
 
+// ===== 资料库文件上传与预览 =====
 const uploading = ref(false)
-/** 合同等纸质/电子件统一走「上传资料」归档，默认按合同分类 */
 const uploadCategory = ref('CONTRACT')
 const CATEGORY_TEXT = {
   CONTRACT: '合同',
@@ -189,12 +169,17 @@ async function onFileChange(uploadFile) {
     await documentApi.upload(fd)
     ElMessage.success('上传成功')
     documents.value = await documentApi.list(clientId.value)
-  } catch (e) { ElMessage.error(e.message) } finally { uploading.value = false }
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    uploading.value = false
+  }
 }
 
-function download(doc) { window.open(documentApi.downloadUrl(doc.id), '_blank') }
+function download(doc) {
+  window.open(documentApi.downloadUrl(doc.id), '_blank')
+}
 
-// ===== 文件预览 =====
 const previewDialog = ref(false)
 const previewDoc = ref(null)
 const previewUrl = ref('')
@@ -203,7 +188,6 @@ const previewText = ref('')
 const previewLoading = ref(false)
 const previewError = ref('')
 
-/** 按 MIME / 扩展名判断用哪种渲染方式 */
 function kindOf(doc) {
   const mime = (doc.mimeType || '').toLowerCase()
   const name = (doc.originalName || doc.title || '').toLowerCase()
@@ -230,7 +214,6 @@ async function openPreview(doc) {
   cleanupPreviewUrl()
 
   try {
-    // 预览接口要带 Authorization，所以用 fetch 拿 blob，再给 iframe/img 用 blob URL
     const resp = await fetch(`/api/documents/${doc.id}/preview`, {
       headers: { Authorization: `Bearer ${localStorage.getItem('crm_token')}` }
     })
@@ -265,7 +248,9 @@ async function runSummarize(doc) {
     aiSummary.text = r.result
   } catch (e) {
     ElMessage.error(e.message)
-  } finally { aiSummary.loading = false }
+  } finally {
+    aiSummary.loading = false
+  }
 }
 
 async function runAnalyze() {
@@ -274,15 +259,14 @@ async function runAnalyze() {
   try {
     const r = await aiApi.analyzeClient(clientId.value)
     aiState.analysis = r.result
-  } catch (e) { ElMessage.error(e.message) } finally { aiState.analyzing = false }
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    aiState.analyzing = false
+  }
 }
 
 const statusText = (s) => ({ ACTIVE: '进行中', PAUSED: '暂停', ARCHIVED: '已归档' }[s] || s)
-const stat = computed(() => ({
-  projects: projects.value.length,
-  repos: repos.value.length,
-  documents: documents.value.length
-}))
 
 function fmtDate(v) {
   if (!v) return '—'
@@ -292,11 +276,6 @@ function fmtDate(v) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
-function fmtAmount(v) {
-  if (v == null) return '—'
-  return Number(v).toLocaleString('zh-CN', { maximumFractionDigits: 2 })
-}
-
 function fmtSize(b) {
   if (!b) return '—'
   if (b < 1024) return b + ' B'
@@ -304,7 +283,10 @@ function fmtSize(b) {
   return (b / 1024 / 1024).toFixed(1) + ' MB'
 }
 
-onMounted(async () => { await load(); await loadAiStatus() })
+onMounted(async () => {
+  await load()
+  await loadAiStatus()
+})
 </script>
 
 <template>
@@ -324,23 +306,36 @@ onMounted(async () => { await load(); await loadAiStatus() })
             </p>
           </div>
         </div>
-        <div style="display: flex; gap: 8px">
-          <el-button type="primary" plain @click="router.push({ path: '/intake', query: { clientId: String(clientId) } })">
-            <el-icon><EditPen /></el-icon> 需求收集与方案
-          </el-button>
-          <el-button @click="router.push('/clients')"><el-icon><ArrowLeft /></el-icon> 返回</el-button>
+        <div class="head-actions">
+          <el-button @click="router.push('/clients')"><el-icon><ArrowLeft /></el-icon> 返回列表</el-button>
         </div>
       </header>
 
+      <!-- 4 列等宽指标条：无空白缺口，点击直达对应二级目录 -->
       <div class="stats">
-        <div class="stat"><span class="stat-label">项目</span><span class="stat-value num">{{ stat.projects }}</span></div>
-        <div class="stat"><span class="stat-label">代码库</span><span class="stat-value num">{{ stat.repos }}</span></div>
-        <div class="stat"><span class="stat-label">资料</span><span class="stat-value num">{{ stat.documents }}</span></div>
+        <button type="button" class="stat" @click="jumpIntake('open')">
+          <span class="stat-label">开放需求</span>
+          <span class="stat-value num">{{ openReqCount }}</span>
+        </button>
+        <button type="button" class="stat" @click="jumpIntake('proposal')">
+          <span class="stat-label">方案版本</span>
+          <span class="stat-value num">{{ proposalCount }}</span>
+        </button>
+        <button type="button" class="stat" @click="activeTab = 'documents'">
+          <span class="stat-label">资料与合同</span>
+          <span class="stat-value num">{{ documents.length + contractCount }}</span>
+        </button>
+        <button type="button" class="stat" @click="activeTab = 'repos'">
+          <span class="stat-label">代码仓库</span>
+          <span class="stat-value num">{{ repos.length }}</span>
+        </button>
       </div>
 
+      <!-- 精简 6 项客户内二级目录：概览（含画像） / 需求与方案 / 资料库（含合同） / 备忘录 / 代码 / AI 分析 -->
       <el-tabs v-model="activeTab" class="tabs">
+        <!-- 1. 概览（客户基本信息 + 备注 + 客户画像） -->
         <el-tab-pane label="概览" name="overview">
-          <div class="two-col">
+          <div class="overview-top">
             <section class="card">
               <h3 class="card-title">客户信息</h3>
               <dl class="kv">
@@ -353,61 +348,138 @@ onMounted(async () => { await load(); await loadAiStatus() })
               </dl>
             </section>
             <section class="card">
-              <h3 class="card-title">项目</h3>
-              <el-table v-if="projects.length" :data="projects" size="small" :row-style="{ height: '44px' }">
-                <el-table-column prop="name" label="项目" min-width="140" />
-                <el-table-column prop="phase" label="阶段" width="100" />
-                <el-table-column label="上线" width="110">
-                  <template #default="{ row }"><span class="num">{{ fmtDate(row.goLiveDate) }}</span></template>
-                </el-table-column>
-              </el-table>
-              <p v-else class="empty-hint">还没有项目</p>
+              <h3 class="card-title">客户备注</h3>
+              <p class="remark">{{ client.remark || '暂无备注' }}</p>
             </section>
           </div>
-          <section class="card mt">
-            <h3 class="card-title">备注</h3>
-            <p class="remark">{{ client.remark || '暂无备注' }}</p>
+
+          <section class="profile-section mt">
+            <div class="section-divider">
+              <h3>客户画像</h3>
+              <span class="dim">从客户资料与沟通记录中归纳核心业务特征、痛点与决策链</span>
+            </div>
+            <ClientProfileTab :key="clientId" :client-id="clientId" />
           </section>
         </el-tab-pane>
 
-        <el-tab-pane :label="`项目 ${projects.length}`" name="projects">
-          <div class="panel-bar">
-            <div class="chips">
-              <span class="chip">项目 <b>{{ projects.length }}</b></span>
-              <span class="chip hint">客户专属项目，不与其他客户混在一起</span>
-            </div>
-            <el-button type="primary" @click="openProject(null)">
-              <el-icon><Plus /></el-icon> 新建项目
-            </el-button>
+        <!-- 2. 需求与方案（客户专属的需求收集、开放需求池深化、方案与结构图） -->
+        <el-tab-pane :label="openReqCount ? `需求与方案 ${openReqCount}` : '需求与方案'" name="intake">
+          <IntakeWorkbench
+            :key="clientId"
+            :embedded-client-id="clientId"
+            :embedded-client-name="client.name"
+            :initial-step="intakeStep"
+            @changed="onIntakeChanged"
+            @view-contracts="goContractsInDocs"
+          />
+        </el-tab-pane>
+
+        <!-- 3. 资料库（合并文件资料与合同台账） -->
+        <el-tab-pane :label="`资料库 ${documents.length + contractCount}`" name="documents">
+          <div class="sub-switch-bar" role="tablist" aria-label="资料库分类切换">
+            <button
+              type="button"
+              role="tab"
+              class="sub-switch-btn"
+              :aria-selected="docSubTab === 'files'"
+              @click="docSubTab = 'files'"
+            >
+              文件资料 <span class="sub-count num">{{ documents.length }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="sub-switch-btn"
+              :aria-selected="docSubTab === 'contracts'"
+              @click="docSubTab = 'contracts'"
+            >
+              合同台账 <span class="sub-count num">{{ contractCount }}</span>
+            </button>
           </div>
 
-          <section v-if="projects.length" class="proj-grid">
-            <article v-for="p in projects" :key="p.id" class="card proj-card" @click="goProject(p)">
-              <header class="proj-head">
-                <h4 class="proj-name">{{ p.name }}</h4>
-                <span class="status" :class="'status-' + (p.status || 'active').toLowerCase()">{{ statusText(p.status) }}</span>
-              </header>
-              <p class="proj-meta">
-                <template v-if="p.phase">{{ p.phase }}</template>
-                <template v-else>未标阶段</template>
-              </p>
-              <div class="progress-row">
-                <div class="progress-bar"><div class="progress-fill" :style="{ width: (p.progress || 0) + '%' }" /></div>
-                <span class="progress-text num">{{ p.progress || 0 }}%</span>
+          <!-- 3.1 文件资料 -->
+          <div v-show="docSubTab === 'files'" class="doc-pane">
+            <div class="panel-bar">
+              <div class="chips">
+                <span class="chip">文件 <b>{{ documents.length }}</b></span>
+                <span class="chip hint">纯文本类支持正文检索与 AI 总结</span>
               </div>
-              <footer class="proj-foot">
-                <span class="num">{{ fmtDate(p.goLiveDate) }}</span>
-                <span class="enter">进入 <el-icon><ArrowRight /></el-icon></span>
-              </footer>
-            </article>
-          </section>
-          <el-empty v-else description="这个客户还没有项目" :image-size="70">
-            <el-button type="primary" @click="openProject(null)">新建项目</el-button>
-          </el-empty>
+              <div class="bar-ops">
+                <el-select v-model="uploadCategory" style="width: 118px" :disabled="uploading">
+                  <el-option value="CONTRACT" label="合同" />
+                  <el-option value="REQUIREMENT" label="需求书" />
+                  <el-option value="DESIGN" label="方案设计" />
+                  <el-option value="ACCEPTANCE" label="验收单" />
+                  <el-option value="WECHAT" label="微信聊天" />
+                  <el-option value="OTHER" label="其他" />
+                </el-select>
+                <el-upload :show-file-list="false" :auto-upload="false" :on-change="onFileChange" :disabled="uploading">
+                  <el-button type="primary" :loading="uploading"><el-icon><Upload /></el-icon> 上传资料</el-button>
+                </el-upload>
+              </div>
+            </div>
+            <section class="card">
+              <el-table v-if="documents.length" :data="documents" :row-style="{ height: '52px' }">
+                <el-table-column label="文件名" min-width="220">
+                  <template #default="{ row }">
+                    <div class="doc-cell">
+                      <el-icon class="doc-icon"><Document /></el-icon>
+                      <span class="strong">{{ row.title }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="分类" width="90">
+                  <template #default="{ row }"><span class="dim">{{ categoryText(row.category) }}</span></template>
+                </el-table-column>
+                <el-table-column label="大小" width="100" align="right">
+                  <template #default="{ row }"><span class="num dim">{{ fmtSize(row.sizeBytes) }}</span></template>
+                </el-table-column>
+                <el-table-column label="上传" width="110">
+                  <template #default="{ row }"><span class="num dim">{{ fmtDate(row.createdAt) }}</span></template>
+                </el-table-column>
+                <el-table-column label="操作" width="210" align="right">
+                  <template #default="{ row }">
+                    <el-button text size="small" @click="openPreview(row)">预览</el-button>
+                    <el-button text size="small" @click="download(row)">下载</el-button>
+                    <el-button text size="small" :disabled="!aiEnabled || !row.contentText" @click="runSummarize(row)">AI 总结</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <el-empty v-else description="还没有上传资料" :image-size="70" />
+            </section>
+
+            <section v-if="aiSummary.text || aiSummary.loading" class="card mt">
+              <div class="card-head-row">
+                <h3 class="card-title">AI 总结</h3>
+                <el-button text size="small" @click="aiSummary.text = ''; aiSummary.docId = null">关闭</el-button>
+              </div>
+              <div v-if="aiSummary.loading" class="ai-loading">
+                <el-icon class="is-loading"><Loading /></el-icon><span>正在阅读文档…</span>
+              </div>
+              <pre v-else class="ai-output">{{ aiSummary.text }}</pre>
+            </section>
+          </div>
+
+          <!-- 3.2 合同台账 -->
+          <div v-show="docSubTab === 'contracts'" class="doc-pane">
+            <ContractTab
+              ref="contractRef"
+              :key="clientId"
+              :client-id="clientId"
+              @changed="(n) => (contractCount = n)"
+            />
+          </div>
         </el-tab-pane>
 
+        <!-- 4. 备忘录 -->
+        <el-tab-pane label="备忘录" name="notes">
+          <ClientNotesTab :key="clientId" :client-id="clientId" />
+        </el-tab-pane>
+
+        <!-- 5. 代码仓库 -->
         <el-tab-pane :label="`代码 ${repos.length}`" name="repos">
           <CodeTab
+            :key="clientId"
             :client-id="clientId"
             :repos="repos"
             @add="openRepo(null)"
@@ -416,102 +488,7 @@ onMounted(async () => { await load(); await loadAiStatus() })
           />
         </el-tab-pane>
 
-        <el-tab-pane :label="`资料库 ${documents.length}`" name="documents">
-          <div class="panel-bar">
-            <div class="chips">
-              <span class="chip">文件 <b>{{ documents.length }}</b></span>
-              <span class="chip hint">纯文本类支持正文检索与 AI 总结</span>
-            </div>
-            <el-select v-model="uploadCategory" style="width: 118px" :disabled="uploading">
-              <el-option value="CONTRACT" label="合同" />
-              <el-option value="REQUIREMENT" label="需求书" />
-              <el-option value="DESIGN" label="方案设计" />
-              <el-option value="ACCEPTANCE" label="验收单" />
-              <el-option value="WECHAT" label="微信聊天" />
-              <el-option value="OTHER" label="其他" />
-            </el-select>
-            <el-upload :show-file-list="false" :auto-upload="false" :on-change="onFileChange" :disabled="uploading">
-              <el-button type="primary" :loading="uploading"><el-icon><Upload /></el-icon> 上传资料</el-button>
-            </el-upload>
-          </div>
-          <section class="card">
-            <el-table v-if="documents.length" :data="documents" :row-style="{ height: '52px' }">
-              <el-table-column label="文件名" min-width="220">
-                <template #default="{ row }">
-                  <div class="doc-cell">
-                    <el-icon class="doc-icon"><Document /></el-icon>
-                    <span class="strong">{{ row.title }}</span>
-                  </div>
-                </template>
-              </el-table-column>
-              <el-table-column label="分类" width="90">
-                <template #default="{ row }"><span class="dim">{{ categoryText(row.category) }}</span></template>
-              </el-table-column>
-              <el-table-column label="大小" width="100" align="right">
-                <template #default="{ row }"><span class="num dim">{{ fmtSize(row.sizeBytes) }}</span></template>
-              </el-table-column>
-              <el-table-column label="上传" width="110">
-                <template #default="{ row }"><span class="num dim">{{ fmtDate(row.createdAt) }}</span></template>
-              </el-table-column>
-              <el-table-column label="操作" width="210" align="right">
-                <template #default="{ row }">
-                  <el-button text size="small" @click="openPreview(row)">预览</el-button>
-                  <el-button text size="small" @click="download(row)">下载</el-button>
-                  <el-button text size="small" :disabled="!aiEnabled || !row.contentText" @click="runSummarize(row)">AI 总结</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-            <el-empty v-else description="还没有上传资料" :image-size="70" />
-          </section>
-
-          <section v-if="aiSummary.text || aiSummary.loading" class="card mt">
-            <div class="card-head-row">
-              <h3 class="card-title">AI 总结</h3>
-              <el-button text size="small" @click="aiSummary.text = ''; aiSummary.docId = null">关闭</el-button>
-            </div>
-            <div v-if="aiSummary.loading" class="ai-loading">
-              <el-icon class="is-loading"><Loading /></el-icon><span>正在阅读文档…</span>
-            </div>
-            <pre v-else class="ai-output">{{ aiSummary.text }}</pre>
-          </section>
-        </el-tab-pane>
-
-        <el-tab-pane label="备忘录" name="notes">
-          <ClientNotesTab :client-id="clientId" />
-        </el-tab-pane>
-
-        <el-tab-pane label="画像" name="profile">
-          <ClientProfileTab :client-id="clientId" />
-        </el-tab-pane>
-
-        <el-tab-pane label="需求" name="requirements">
-          <RequirementTab :client-id="clientId" :projects="projects" @changed="load" />
-        </el-tab-pane>
-
-        <el-tab-pane label="合同" name="contracts">
-          <ContractTab :client-id="clientId" :projects="projects" />
-        </el-tab-pane>
-
-        <el-tab-pane label="AI 对话" name="chat">
-          <section class="card chat-card">
-            <div class="chat-bar">
-              <span class="chat-scope">
-                <el-icon class="scope-icon"><Lock /></el-icon>
-                Panda Crm 模型 · 仅能查看「{{ client.name }}」的数据
-              </span>
-              <el-button text size="small" @click="reloadChat">刷新</el-button>
-            </div>
-            <iframe
-              v-if="activeTab === 'chat'"
-              ref="chatFrame"
-              class="chat-frame"
-              :src="chatSrc"
-              title="AI 对话"
-              @load="onChatLoad"
-            />
-          </section>
-        </el-tab-pane>
-
+        <!-- 6. AI 分析 -->
         <el-tab-pane label="AI 分析" name="ai">
           <div class="panel-bar">
             <div class="chips">
@@ -576,27 +553,7 @@ onMounted(async () => { await load(); await loadAiStatus() })
       </template>
     </el-dialog>
 
-    <el-dialog v-model="projDialog" :title="projForm.id ? '编辑项目' : '新建项目'" width="560px" :close-on-click-modal="false">
-      <el-form :model="projForm" label-width="96px">
-        <el-form-item label="项目名称" required>
-          <el-input v-model="projForm.name" placeholder="例如：MES 一期实施" />
-        </el-form-item>
-        <el-form-item label="阶段">
-          <el-input v-model="projForm.phase" placeholder="一期 / 二期 / 运维" />
-        </el-form-item>
-        <el-form-item label="预计上线">
-          <el-date-picker v-model="projForm.goLiveDate" type="date" value-format="YYYY-MM-DD" style="width:100%" />
-        </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="projForm.remark" type="textarea" :rows="3" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="projDialog = false">取消</el-button>
-        <el-button type="primary" :loading="projSaving" @click="saveProject">保存</el-button>
-      </template>
-    </el-dialog>
-
+    <!-- 代码仓库新增/编辑 -->
     <el-dialog v-model="rpDialog" :title="rpForm.id ? '编辑仓库' : '添加仓库'" width="520px" :close-on-click-modal="false">
       <el-form :model="rpForm" label-width="90px">
         <el-form-item label="仓库名称" required><el-input v-model="rpForm.name" placeholder="mes-core" /></el-form-item>
@@ -621,11 +578,11 @@ onMounted(async () => { await load(); await loadAiStatus() })
 <style scoped>
 .detail { display: flex; flex-direction: column; gap: 16px; }
 
-.two-col { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; }
+.overview-top { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; }
 
 .head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   background: var(--ant-bg-container);
@@ -635,6 +592,7 @@ onMounted(async () => { await load(); await loadAiStatus() })
 }
 
 .head-left { display: flex; align-items: center; gap: 12px; }
+.head-actions { display: flex; gap: 8px; }
 
 .avatar {
   width: 44px;
@@ -653,7 +611,7 @@ onMounted(async () => { await load(); await loadAiStatus() })
 .head-title h2 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.2px; }
 
 .head-meta {
-  margin-top: 7px;
+  margin: 6px 0 0;
   font-size: 12.5px;
   color: var(--ant-text-secondary);
   display: flex;
@@ -679,16 +637,19 @@ onMounted(async () => { await load(); await loadAiStatus() })
   letter-spacing: 0.3px;
 }
 
-.card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
-.card-head h3 { margin-bottom: 8px; }
+.section-divider {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
 
-.count {
-  font-size: 11.5px;
-  color: var(--ant-text-tertiary);
-  background: var(--ant-bg-layout);
-  border-radius: 10px;
-  padding: 1px 7px;
-  margin-left: 4px;
+.section-divider h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ant-text);
 }
 
 dl {
@@ -707,7 +668,7 @@ dd { margin: 0; color: var(--ant-text); word-break: break-word; }
   margin: 0;
   font-size: 13px;
   color: var(--ant-text-secondary);
-  line-height: 1.6;
+  line-height: 1.65;
   white-space: pre-wrap;
 }
 
@@ -724,39 +685,83 @@ dd { margin: 0; color: var(--ant-text); word-break: break-word; }
 .status-paused { color: #ad6800; background: var(--ant-warning-bg); border-color: var(--ant-warning-border); }
 .status-archived { color: var(--ant-text-secondary); background: var(--ant-bg-layout); border-color: var(--ant-border-secondary); }
 
-.placeholder-note {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--ant-border-secondary);
-  font-size: 12px;
-  color: var(--ant-text-tertiary);
-}
-
-@media (max-width: 900px) {
-}
-
-/* ===== 指标条 ===== */
+/* 4 列均衡指标条 */
 .stats {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1px;
   background: var(--ant-border-secondary);
   border: 1px solid var(--ant-border-secondary);
   border-radius: var(--radius);
   overflow: hidden;
 }
+
 .stat {
+  border: 0;
+  text-align: left;
+  font-family: inherit;
   background: var(--ant-bg-container);
   padding: 12px 16px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
 }
+
+.stat:hover { background: #fafcff; }
+.stat:focus-visible { outline: 2px solid var(--ant-primary); outline-offset: -2px; }
 .stat-label { font-size: 12px; color: var(--ant-text-tertiary); }
 .stat-value { font-size: 20px; font-weight: 600; line-height: 28px; color: var(--ant-text); }
-.stat-value.warn { color: var(--ant-warning); }
 
-/* ===== 区块标题/横向栏 ===== */
+/* 资料库内「文件资料 / 合同台账」分段切换 */
+.sub-switch-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(15, 23, 42, 0.05);
+  border-radius: 9px;
+  padding: 3px;
+  margin-bottom: 14px;
+}
+
+.sub-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ant-text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 5px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.sub-switch-btn[aria-selected='true'] {
+  background: #ffffff;
+  color: var(--ant-text);
+  font-weight: 600;
+  border-color: rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.07);
+}
+
+.sub-count {
+  font-size: 11.5px;
+  background: rgba(15, 23, 42, 0.07);
+  color: var(--ant-text-secondary);
+  border-radius: 10px;
+  padding: 0 6px;
+  line-height: 17px;
+}
+
+.sub-switch-btn[aria-selected='true'] .sub-count {
+  background: var(--ant-primary-bg);
+  color: var(--ant-primary-active);
+}
+
 .card-title { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--ant-text); }
 .card-head-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .card-head-row .card-title { margin: 0; }
@@ -770,6 +775,8 @@ dd { margin: 0; color: var(--ant-text); word-break: break-word; }
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
+
+.bar-ops { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .chip {
   font-size: 12px;
@@ -782,6 +789,8 @@ dd { margin: 0; color: var(--ant-text); word-break: break-word; }
 }
 .chip b { color: var(--ant-text); font-variant-numeric: tabular-nums; }
 .chip.hint { color: var(--ant-text-tertiary); }
+.chip.ok { background: var(--ant-success-bg); border-color: var(--ant-success-border); color: #237804; }
+.chip.off { background: var(--ant-error-bg); border-color: var(--ant-error-border); color: #a8071a; }
 
 .hint-line {
   margin-top: 4px;
@@ -789,22 +798,10 @@ dd { margin: 0; color: var(--ant-text); word-break: break-word; }
   line-height: 1.6;
   color: var(--ant-text-tertiary);
 }
-.chip.ok { background: var(--ant-success-bg); border-color: var(--ant-success-border); color: #237804; }
-.chip.off { background: var(--ant-error-bg); border-color: var(--ant-error-border); color: #a8071a; }
-
-/* ===== 代码仓库卡 ===== */
-.repo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
-.repo-card { display: flex; flex-direction: column; gap: 10px; }
-.repo-head { display: flex; align-items: center; gap: 8px; }
-.repo-icon { color: var(--ant-primary); font-size: 16px; }
-.repo-name { flex: 1; font-weight: 600; font-size: 14px; }
-.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ellipsis a { color: var(--ant-primary); }
 
 .doc-cell { display: flex; align-items: center; gap: 8px; }
 .doc-icon { color: var(--ant-text-tertiary); }
 
-/* ===== AI 输出 ===== */
 .ai-output {
   margin: 0;
   font-family: inherit;
@@ -814,6 +811,7 @@ dd { margin: 0; color: var(--ant-text); word-break: break-word; }
   white-space: pre-wrap;
   word-break: break-word;
 }
+
 .ai-loading {
   display: flex;
   align-items: center;
@@ -823,12 +821,8 @@ dd { margin: 0; color: var(--ant-text); word-break: break-word; }
 }
 
 .strong { font-weight: 500; }
-.dim { color: var(--ant-text-secondary); }
-.faint { color: rgba(0, 0, 0, 0.25); }
+.dim { color: var(--ant-text-secondary); font-size: 12.5px; }
 
-.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
-
-/* ===== 文件预览 ===== */
 .preview-body {
   height: 76vh;
   min-height: 420px;
@@ -840,20 +834,8 @@ dd { margin: 0; color: var(--ant-text); word-break: break-word; }
   overflow: hidden;
 }
 
-.preview-frame {
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: #fff;
-}
-
-.preview-image {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  display: block;
-}
-
+.preview-frame { width: 100%; height: 100%; border: 0; background: #fff; }
+.preview-image { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
 .preview-text {
   width: 100%;
   height: 100%;
@@ -868,86 +850,14 @@ dd { margin: 0; color: var(--ant-text); word-break: break-word; }
   white-space: pre-wrap;
   word-break: break-word;
 }
-
-.preview-loading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--ant-text-secondary);
-  font-size: 13px;
-}
-
-.preview-meta {
-  float: left;
-  font-size: 12px;
-  color: var(--ant-text-tertiary);
-  line-height: 32px;
-}
-
-/* 客户内项目卡 */
-.proj-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
-.proj-card { display: flex; flex-direction: column; gap: 10px; cursor: pointer; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
-.proj-card:hover { border-color: var(--ant-primary-border); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); }
-.proj-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.proj-name {
-  margin: 0; font-size: 14.5px; font-weight: 600; line-height: 22px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
-}
-.proj-meta { margin: 0; font-size: 12px; color: var(--ant-text-tertiary); }
-.proj-foot {
-  margin-top: auto; padding-top: 10px;
-  border-top: 1px solid var(--ant-border-secondary);
-  display: flex; align-items: center; justify-content: space-between;
-  font-size: 12px; color: var(--ant-text-tertiary);
-}
-
-.chat-card { padding: 0; overflow: hidden; }
-.chat-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--ant-border-secondary);
-}
-
-/* 数据范围提示：像系统提示而非广告，靠锁图标 + 中性色传达约束 */
-.chat-scope {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  line-height: 20px;
-  color: var(--ant-text-secondary);
-}
-
-.scope-icon {
-  font-size: 13px;
-  color: var(--ant-text-tertiary);
-}
-.chat-frame {
-  display: block;
-  width: 100%;
-  /* 撑满视口剩余高度：顶栏 56 + 内容区 padding + 客户头 + 指标条 + 页签 + 对话条 */
-  height: calc(100vh - 430px);
-  min-height: 560px;
-  border: 0;
-  background: #fff;
-}
-@media (max-width: 768px) {
-  .chat-frame { height: calc(100vh - 380px); min-height: 460px; }
-}
+.preview-loading { display: flex; align-items: center; gap: 8px; color: var(--ant-text-secondary); font-size: 13px; }
+.preview-meta { float: left; font-size: 12px; color: var(--ant-text-tertiary); line-height: 32px; }
 
 .tabs :deep(.el-tabs__header) { margin-bottom: 16px; }
 .tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background: var(--ant-border-secondary); }
 
 @media (max-width: 900px) {
-  .two-col { grid-template-columns: 1fr; }
-  .stats { grid-template-columns: repeat(3, 1fr); }
-}
-
-@media (max-width: 560px) {
+  .overview-top { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, 1fr); }
-  .form-row { grid-template-columns: 1fr; }
 }
 </style>

@@ -328,7 +328,7 @@ function fmtTime(v) {
             />
           </el-form-item>
 
-          <div class="grid-4">
+          <div class="grid-3">
             <el-form-item label="优先级">
               <el-select v-model="form.priority" style="width: 100%">
                 <el-option v-for="p in PRIORITY" :key="p.value" :label="p.label" :value="p.value" />
@@ -342,11 +342,6 @@ function fmtTime(v) {
             <el-form-item label="状态">
               <el-select v-model="form.status" style="width: 100%">
                 <el-option v-for="s in STATUS" :key="s.value" :label="s.label" :value="s.value" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="所属项目">
-              <el-select v-model="form.projectId" clearable placeholder="不指定" style="width: 100%">
-                <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
               </el-select>
             </el-form-item>
           </div>
@@ -587,9 +582,9 @@ function fmtTime(v) {
   gap: 0 12px;
 }
 
-.grid-4 {
+.grid-3 {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0 12px;
 }
 

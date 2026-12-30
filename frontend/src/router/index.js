@@ -9,14 +9,24 @@ const routes = [
     component: () => import('@/layout/AppLayout.vue'),
     children: [
       { path: '', redirect: '/clients' },
-      { path: 'clients', name: 'clients', component: () => import('@/views/ClientList.vue'), meta: { title: '客户' } },
+      { path: 'clients', name: 'clients', component: () => import('@/views/ClientList.vue'), meta: { title: '客户管理' } },
       { path: 'clients/:id', name: 'client-detail', component: () => import('@/views/ClientDetail.vue'), meta: { title: '客户详情' } },
-      { path: 'intake', name: 'intake', component: () => import('@/views/IntakeWorkbench.vue'), meta: { title: '需求收集与方案' } },
-      { path: 'projects', name: 'projects', component: () => import('@/views/ProjectList.vue'), meta: { title: '项目' } },
-      { path: 'projects/:id', name: 'project-detail', component: () => import('@/views/ProjectDetail.vue'), meta: { title: '项目详情' } },
+      {
+        path: 'intake',
+        redirect: (to) => {
+          const cid = Number(to.query.clientId)
+          if (cid) {
+            return { path: `/clients/${cid}`, query: { tab: 'intake', ...(to.query.step ? { step: to.query.step } : {}) } }
+          }
+          return '/clients'
+        }
+      },
+      { path: 'projects', redirect: '/clients' },
+      { path: 'projects/:id', redirect: '/clients' },
       { path: 'highlights', name: 'highlights', component: () => import('@/views/HighlightLibrary.vue'), meta: { title: '公共代码库' } },
       { path: 'highlights/:id', name: 'highlight-detail', component: () => import('@/views/HighlightDetail.vue'), meta: { title: '代码亮点' } },
-      { path: 'users', name: 'users', component: () => import('@/views/UserList.vue'), meta: { title: '成员', adminOnly: true } },
+      { path: 'code-repos', name: 'code-repos', component: () => import('@/views/CodeRepoHub.vue'), meta: { title: '客户代码仓库' } },
+      { path: 'users', name: 'users', component: () => import('@/views/UserList.vue'), meta: { title: '成员管理', adminOnly: true } },
       { path: 'ai-config', name: 'ai-config', component: () => import('@/views/AiConfig.vue'), meta: { title: '模型配置', adminOnly: true } }
     ]
   },

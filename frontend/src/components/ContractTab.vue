@@ -4,9 +4,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { contractApi } from '@/api'
 
 const props = defineProps({
-  clientId: { type: Number, required: true },
-  projects: { type: Array, default: () => [] }
+  clientId: { type: Number, required: true }
 })
+const emit = defineEmits(['changed'])
 
 const STATUS = [
   { value: 'DRAFT', label: '草稿' },
@@ -30,6 +30,7 @@ async function load() {
   loading.value = true
   try {
     rows.value = await contractApi.list(props.clientId)
+    emit('changed', rows.value.length)
   } catch (e) {
     ElMessage.error(e.message)
   } finally {
@@ -108,6 +109,7 @@ function fmtMoney(v) {
 }
 
 onMounted(load)
+defineExpose({ load })
 </script>
 
 <template>
@@ -116,7 +118,7 @@ onMounted(load)
       <div class="chips">
         <span class="chip">合同 <b class="num">{{ rows.length }}</b> 份</span>
         <span class="chip">合计金额 <b class="num">{{ fmtMoney(totalAmount) }}</b></span>
-        <span class="chip hint">在「需求收集与方案」确认方案后，可一键生成合同草稿到这里</span>
+        <span class="chip hint">在「需求与方案」确认方案后，可一键生成合同草稿到这里</span>
       </div>
       <div class="bar-actions">
         <el-button @click="load">刷新</el-button>
@@ -175,16 +177,9 @@ onMounted(load)
         <el-form-item label="合同标题" required>
           <el-input v-model="form.title" maxlength="300" />
         </el-form-item>
-        <div class="form-grid">
-          <el-form-item label="合同金额（元）">
-            <el-input-number v-model="form.amount" :min="0" :precision="2" :step="1000" controls-position="right" style="width: 100%" />
-          </el-form-item>
-          <el-form-item label="关联项目">
-            <el-select v-model="form.projectId" clearable placeholder="不指定" style="width: 100%">
-              <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
-            </el-select>
-          </el-form-item>
-        </div>
+        <el-form-item label="合同金额（元）">
+          <el-input-number v-model="form.amount" :min="0" :precision="2" :step="1000" controls-position="right" style="width: 100%" />
+        </el-form-item>
         <div class="form-grid">
           <el-form-item label="开始日期">
             <el-date-picker v-model="form.startDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
