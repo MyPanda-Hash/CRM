@@ -54,6 +54,11 @@ public class ProposalController {
         return ApiResponse.ok(service.regeneratePpt(id));
     }
 
+    @PostMapping("/{id}/generate-mindmap")
+    public ApiResponse<Proposal> generateMindmap(@PathVariable Long id) {
+        return ApiResponse.ok(service.regenerateMindmap(id));
+    }
+
     @PutMapping("/{id}")
     public ApiResponse<Proposal> save(@PathVariable Long id, @RequestBody ProposalService.SaveRequest req) {
         return ApiResponse.ok(service.save(id, req));

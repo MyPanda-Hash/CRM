@@ -53,9 +53,10 @@ public class ProposalService {
             """;
 
     private static final String INTERNAL_AND_PPT_SYSTEM = """
-            你是资深系统架构师与售前演讲顾问。你需要根据已确定的客户方案与开放需求，一次性完成两项输出：
+            你是资深系统架构师与售前演讲顾问。你需要根据已确定的客户方案与开放需求，一次性完成最多三项输出：
             1) 第五章「内部交流版技术实现与开发规格」：供内部研发与实施团队评估交付，完整给出技术架构选型、核心数据模型与表设计、核心算法与业务规则、接口契约、硬件通信协议、部署拓扑、PMP WBS 工作包分解及技术风险对策；
-            2) 面向客户决策层的「PPT 汇报演示稿大纲（8-10 页正文）」：紧扣 PMP 六大模块、关键痛点、分期持续经营产出、软硬件方案框架与商务报价，每页包含精炼要点、核心指标与口语化演讲词（严禁出现任何内部策略性敏感字眼）。
+            2) 面向客户决策层的「PPT 汇报演示稿大纲（8-10 页正文）」：紧扣 PMP 六大模块、关键痛点、分期持续经营产出、软硬件方案框架与商务报价，每页包含精炼要点、核心指标与口语化演讲词（严禁出现任何内部策略性敏感字眼）；
+            3) 面向决策层与业务方的「方案全景结构图（Markmap 思维导图 Markdown 大纲）」：高度浓缩、一图看懂方案定位、核心业务闭环、特色能力、核心价值与实施评估要点，每个叶节点尽量控制在 24 字以内，采用「模块：关键词1、关键词2、关键词3」短语式写法，严禁出现任何内部策略性敏感字眼。
             严格输出合法 JSON 对象，不要 markdown 代码块。
             """;
 
@@ -94,7 +95,8 @@ public class ProposalService {
                                   List<Long> requirementIds, String title,
                                   BigDecimal defaultDailyRate, BigDecimal taxRate,
                                   String extraInstructions,
-                                  Boolean includeInternalSpec, Boolean includePpt) {
+                                  Boolean includeInternalSpec, Boolean includePpt,
+                                  Boolean includeMindmap) {
     }
 
     public record SaveRequest(Long projectId, Long templateId, String title, String status,
@@ -219,14 +221,17 @@ public class ProposalService {
         String paymentTerms = cut(nonBlank(root1.path("paymentTerms").asText(""),
                 nonBlank(tpl.getDefaultPaymentTerms(), "合同签订付 30%，试运行上线付 40%，项目验收付 30%")), 500);
 
-        // ===== Call 2: 同步生成内部交流版技术细则 + PPT 汇报大纲（失败不阻断主方案保存）=====
+        // ===== Call 2: 同步生成内部交流版技术细则 + PPT 汇报大纲 + 方案全景结构图（失败不阻断主方案保存）=====
         boolean wantInternal = !Boolean.FALSE.equals(req.includeInternalSpec());
         boolean wantPpt = !Boolean.FALSE.equals(req.includePpt());
+        boolean wantMindmap = !Boolean.FALSE.equals(req.includeMindmap());
         ArrayNode pptOutline = json.createArrayNode();
-        if (wantInternal || wantPpt) {
+        String mindmapMarkdown = "";
+        if (wantInternal || wantPpt || wantMindmap) {
             try {
-                String prompt2 = buildInternalAndPptPrompt(title, clientContext, reqContext, sections, pricingItems, schedule, wantInternal, wantPpt);
-                String raw2 = ai.complete(INTERNAL_AND_PPT_SYSTEM, prompt2, 4600, 0.2);
+                String prompt2 = buildInternalAndPptPrompt(title, clientContext, reqContext, sections, pricingItems, schedule,
+                        wantInternal, wantPpt, wantMindmap);
+                String raw2 = ai.complete(INTERNAL_AND_PPT_SYSTEM, prompt2, 5400, 0.2);
                 JsonNode root2 = AiJson.parse(raw2);
                 if (root2 != null && root2.isObject()) {
                     if (wantInternal && root2.path("ch5_solution_internal").isObject()) {
@@ -235,10 +240,19 @@ public class ProposalService {
                     if (wantPpt && root2.path("pptOutline").isArray()) {
                         pptOutline = normalizePptOutline(root2.path("pptOutline"));
                     }
+                    if (wantMindmap && !root2.path("mindmapMarkdown").asText("").isBlank()) {
+                        mindmapMarkdown = normalizeMindmapMarkdown(root2.path("mindmapMarkdown").asText(""), title);
+                    }
                 }
             } catch (Exception e) {
-                log.warn("同步生成内部交流版技术细则/PPT 大纲未完全成功，已保留主方案: {}", e.getMessage());
+                log.warn("同步生成内部交流版技术细则/PPT/结构图未完全成功，已保留主方案: {}", e.getMessage());
             }
+        }
+        if (wantMindmap) {
+            if (mindmapMarkdown.isBlank()) {
+                mindmapMarkdown = buildFallbackMindmap(title, sections, pricingItems, schedule);
+            }
+            sections.put("mindmapMarkdown", mindmapMarkdown);
         }
 
         Proposal p = new Proposal();
@@ -288,7 +302,7 @@ public class ProposalService {
         JsonNode schedule = parseJsonArray(p.getScheduleJson());
 
         String prompt = buildInternalAndPptPrompt(p.getTitle(), buildClientBlock(client), buildRequirementsBlock(reqs),
-                sections, pricing, schedule, true, false);
+                sections, pricing, schedule, true, false, false);
         String raw = ai.complete(INTERNAL_AND_PPT_SYSTEM, prompt, 3600, 0.2);
         JsonNode root = AiJson.parse(raw);
         if (root == null || !root.path("ch5_solution_internal").isObject()) {
@@ -317,7 +331,7 @@ public class ProposalService {
         JsonNode schedule = parseJsonArray(p.getScheduleJson());
 
         String prompt = buildInternalAndPptPrompt(p.getTitle(), buildClientBlock(client), buildRequirementsBlock(reqs),
-                sections, pricing, schedule, false, true);
+                sections, pricing, schedule, false, true, false);
         String raw = ai.complete(INTERNAL_AND_PPT_SYSTEM, prompt, 3600, 0.2);
         JsonNode root = AiJson.parse(raw);
         if (root == null || !root.path("pptOutline").isArray()) {
@@ -327,6 +341,36 @@ public class ProposalService {
             p.setPptOutlineJson(json.writeValueAsString(normalizePptOutline(root.path("pptOutline"))));
         } catch (Exception e) {
             throw new BizException("PPT 大纲序列化失败");
+        }
+        p.setUpdatedBy(CurrentUser.get().id());
+        p.setUpdatedAt(OffsetDateTime.now());
+        mapper.updateById(p);
+        return p;
+    }
+
+    /** 根据当前最新方案正文与报价排期，由 AI 重新提炼方案全景结构图（Markmap Markdown 大纲）。 */
+    public Proposal regenerateMindmap(Long id) {
+        Proposal p = get(id);
+        if (!ai.enabled()) throw new BizException(HttpStatus.SERVICE_UNAVAILABLE, "AI 未配置");
+        Client client = clientMapper.selectById(p.getClientId());
+        List<Requirement> reqs = resolveRequirements(p.getClientId(), parseLongList(p.getRequirementIdsJson()));
+        ObjectNode sections = parseJsonObject(p.getSectionsJson());
+        JsonNode pricing = parseJsonArray(p.getPricingItemsJson());
+        JsonNode schedule = parseJsonArray(p.getScheduleJson());
+
+        String prompt = buildInternalAndPptPrompt(p.getTitle(), buildClientBlock(client), buildRequirementsBlock(reqs),
+                sections, pricing, schedule, false, false, true);
+        String raw = ai.complete(INTERNAL_AND_PPT_SYSTEM, prompt, 2400, 0.2);
+        JsonNode root = AiJson.parse(raw);
+        String md = root == null ? "" : normalizeMindmapMarkdown(root.path("mindmapMarkdown").asText(""), p.getTitle());
+        if (md.isBlank()) {
+            md = buildFallbackMindmap(p.getTitle(), sections, pricing, schedule);
+        }
+        sections.put("mindmapMarkdown", md);
+        try {
+            p.setSectionsJson(json.writeValueAsString(sections));
+        } catch (Exception e) {
+            throw new BizException("结构图大纲序列化失败");
         }
         p.setUpdatedBy(CurrentUser.get().id());
         p.setUpdatedAt(OffsetDateTime.now());
@@ -696,10 +740,10 @@ public class ProposalService {
 
     private String buildInternalAndPptPrompt(String title, String clientBlock, String reqBlock,
                                              ObjectNode sections, JsonNode pricingItems, JsonNode schedule,
-                                             boolean wantInternal, boolean wantPpt) {
-        StringBuilder schema = new StringBuilder("{\n");
+                                             boolean wantInternal, boolean wantPpt, boolean wantMindmap) {
+        List<String> schemaParts = new ArrayList<>();
         if (wantInternal) {
-            schema.append("""
+            schemaParts.add("""
                       "ch5_solution_internal": {
                         "technicalArchitecture": "详细技术架构选型、服务拆分、并发与安全方案（供研发开工）",
                         "dataModelDesign": "核心实体与关键数据库表结构设计思路、索引与数据隔离策略",
@@ -710,10 +754,9 @@ public class ProposalService {
                         "wbsWorkPackages": "按 PMP WBS 分解的具体研发/测试/实施工作包与人日拆分",
                         "devRisksAndMitigations": "关键技术难点、隐性坑点与规避预案"
                       }""");
-            if (wantPpt) schema.append(",\n");
         }
         if (wantPpt) {
-            schema.append("""
+            schemaParts.add("""
                       "pptOutline": [
                         {
                           "pageNo": 1,
@@ -727,11 +770,17 @@ public class ProposalService {
                         }
                       ]""");
         }
-        schema.append("\n}");
+        if (wantMindmap) {
+            schemaParts.add("""
+                      "mindmapMarkdown": "# 方案核心简称（8-16字）\\n## 定位\\n- 行业垂直定位（16字内）\\n- 服务核心业务场景\\n- 轻量化边界与差异化定位\\n## 核心业务闭环\\n- 模块A：关键能力1、关键能力2、关键能力3\\n- 模块B：关键能力1、关键能力2、关键能力3\\n## 特色能力\\n- 特色亮点1：具体能力关键词\\n- 软硬协同/AI能力：具体能力关键词\\n## 核心价值\\n- 提效率、降错误、减损耗\\n- 业财打通、实时看经营指标\\n## 落地与评估要点\\n- 分期演进与上线周期节奏\\n- 交付边界、主数据与对接配合"
+                    """.stripTrailing());
+        }
+        String schema = "{\n" + String.join(",\n", schemaParts) + "\n}";
 
         String summaryCtx;
         try {
             ObjectNode brief = json.createObjectNode();
+            brief.set("ch1_background", sections.path("ch1_background"));
             brief.set("ch2_business_model", sections.path("ch2_business_model"));
             brief.set("ch3_keyPainPoints", sections.path("ch3_requirements").path("keyPainPoints"));
             brief.set("ch4_roadmap", sections.path("ch4_roadmap"));
@@ -743,12 +792,22 @@ public class ProposalService {
             summaryCtx = "";
         }
 
+        List<String> reqRules = new ArrayList<>();
+        if (wantInternal) {
+            reqRules.add("- ch5_solution_internal 面向内部交流版研发与实施团队，详细具体、可直接指导库表、接口契约与 WBS 开发。");
+        }
+        if (wantPpt) {
+            reqRules.add("- pptOutline 生成 8-10 页客户交流版高管汇报内容页（封面页与详细报价/排期表格页由系统自动渲染，不要重复写封面页），覆盖一到六章核心亮点，严禁出现内部策略性敏感字眼。");
+        }
+        if (wantMindmap) {
+            reqRules.add("- mindmapMarkdown 必须输出可直接渲染为横向分支思维导图的纯 Markdown 大纲（用 \\n 换行，不要包 ``` 代码块）：1 个 # 根节点 + 5 个 ## 一级主干（定位 / 核心业务闭环 / 特色能力 / 核心价值 / 落地与评估要点），每个主干下 2-6 条 `- ` 叶节点；叶节点精炼短语化（如「订单：小程序下单、一客一价、自动审单」），每条 8-26 字，严禁长段落或内部策略性敏感字眼。");
+        }
+
         return """
                 请围绕方案「%s」，严格按以下 JSON 结构输出（不要 markdown 代码块）：
                 %s
 
                 要求：
-                %s
                 %s
 
                 【客户背景】
@@ -762,8 +821,7 @@ public class ProposalService {
                 """.formatted(
                 title,
                 schema,
-                wantInternal ? "1. ch5_solution_internal 面向内部交流版研发与实施团队，详细具体、可直接指导库表、接口契约与 WBS 开发。" : "",
-                wantPpt ? "2. pptOutline 生成 8-10 页客户交流版高管汇报内容页（封面页与详细报价/排期表格页由系统自动渲染，不要重复写封面页），覆盖一到六章核心亮点，严禁出现内部策略性敏感字眼。" : "",
+                String.join("\n", reqRules),
                 clientBlock,
                 reqBlock,
                 summaryCtx
@@ -905,7 +963,199 @@ public class ProposalService {
         if (raw.path("ch5_solution_internal").isObject()) {
             out.set("ch5_solution_internal", normalizeInternalSpec(raw.path("ch5_solution_internal")));
         }
+        if (!raw.path("mindmapMarkdown").asText("").isBlank()) {
+            out.put("mindmapMarkdown", normalizeMindmapMarkdown(raw.path("mindmapMarkdown").asText(""), ""));
+        }
         return out;
+    }
+
+    static String normalizeMindmapMarkdown(String raw, String fallbackTitle) {
+        if (raw == null || raw.isBlank()) return "";
+        String cleaned = raw.replace("\r\n", "\n").replace("\r", "\n").trim();
+        // 去掉模型可能包裹的 ```markdown ... ``` 代码围栏
+        if (cleaned.startsWith("```")) {
+            int firstNl = cleaned.indexOf('\n');
+            if (firstNl > 0) cleaned = cleaned.substring(firstNl + 1);
+            if (cleaned.endsWith("```")) cleaned = cleaned.substring(0, cleaned.length() - 3);
+            cleaned = cleaned.trim();
+        }
+        if (cleaned.isEmpty()) return "";
+        // 确保首行是 # 根节点标题
+        String[] lines = cleaned.split("\n");
+        boolean hasH1 = false;
+        for (String line : lines) {
+            if (line.trim().startsWith("# ")) {
+                hasH1 = true;
+                break;
+            }
+        }
+        if (!hasH1 && fallbackTitle != null && !fallbackTitle.isBlank()) {
+            cleaned = "# " + shortenForNode(fallbackTitle, 20) + "\n" + cleaned;
+        }
+        return cut(cleaned, 12000);
+    }
+
+    /** 根据方案六大模块、报价项与实施排期生成确定性五主干结构图大纲（AI 兜底 & 历史方案兼容）。 */
+    static String buildFallbackMindmap(String title, JsonNode sections, JsonNode pricingItems, JsonNode schedule) {
+        StringBuilder md = new StringBuilder();
+        md.append("# ").append(shortenForNode(nonBlank(title, "项目解决方案全景"), 18)).append("\n");
+
+        JsonNode ch1 = sections == null ? null : sections.path("ch1_background");
+        JsonNode ch2 = sections == null ? null : sections.path("ch2_business_model");
+        JsonNode ch3 = sections == null ? null : sections.path("ch3_requirements");
+        JsonNode ch4 = sections == null ? null : sections.path("ch4_roadmap");
+        JsonNode ch5 = sections == null ? null : sections.path("ch5_solution_client");
+
+        // 1. 定位
+        md.append("## 定位\n");
+        int posCount = 0;
+        if (ch5 != null && !ch5.path("overview").asText("").isBlank()) {
+            md.append("- ").append(shortenForNode(ch5.path("overview").asText(""), 26)).append("\n");
+            posCount++;
+        }
+        if (ch1 != null && !ch1.path("clientBackground").asText("").isBlank()) {
+            md.append("- 现状契机：").append(shortenForNode(ch1.path("clientBackground").asText(""), 22)).append("\n");
+            posCount++;
+        }
+        if (ch2 != null && !ch2.path("targetAlignment").asText("").isBlank()) {
+            md.append("- 战略匹配：").append(shortenForNode(ch2.path("targetAlignment").asText(""), 22)).append("\n");
+            posCount++;
+        }
+        if (posCount == 0) {
+            md.append("- 面向客户核心业务场景的定制数字化方案\n");
+            md.append("- 遵循 PMP 项目管理体系规范落地\n");
+        }
+
+        // 2. 核心业务闭环
+        md.append("## 核心业务闭环\n");
+        int flowCount = 0;
+        if (ch5 != null && ch5.path("softwareModules").isArray()) {
+            for (JsonNode m : ch5.path("softwareModules")) {
+                if (flowCount >= 6) break;
+                String name = m.path("moduleName").asText("").trim();
+                String cap = m.path("capabilities").asText("").trim();
+                if (name.isEmpty()) continue;
+                md.append("- ").append(shortenForNode(name, 10));
+                if (!cap.isEmpty()) md.append("：").append(shortenForNode(cap, 22));
+                md.append("\n");
+                flowCount++;
+            }
+        }
+        if (flowCount == 0 && pricingItems != null && pricingItems.isArray()) {
+            for (JsonNode it : pricingItems) {
+                if (flowCount >= 6) break;
+                if (!"SOFTWARE".equalsIgnoreCase(it.path("costType").asText("SOFTWARE"))) continue;
+                String name = it.path("itemName").asText("").trim();
+                String deliv = it.path("deliverables").asText("").trim();
+                if (name.isEmpty()) continue;
+                md.append("- ").append(shortenForNode(name, 10));
+                if (!deliv.isEmpty()) md.append("：").append(shortenForNode(deliv, 20));
+                md.append("\n");
+                flowCount++;
+            }
+        }
+        if (flowCount == 0) {
+            md.append("- 业务主链路在线化与流程闭环协同\n");
+        }
+
+        // 3. 特色能力
+        md.append("## 特色能力\n");
+        int featCount = 0;
+        if (ch5 != null && ch5.path("hardwarePlan").isArray()) {
+            for (JsonNode h : ch5.path("hardwarePlan")) {
+                if (featCount >= 3) break;
+                String dev = h.path("deviceType").asText("").trim();
+                String purpose = h.path("purpose").asText("").trim();
+                if (dev.isEmpty()) continue;
+                md.append("- 软硬协同（").append(shortenForNode(dev, 8)).append("）：")
+                        .append(shortenForNode(nonBlank(purpose, "现场采集与实时协同"), 18)).append("\n");
+                featCount++;
+            }
+        }
+        if (ch3 != null && ch3.path("keyPainPoints").isArray()) {
+            for (JsonNode kp : ch3.path("keyPainPoints")) {
+                if (featCount >= 5) break;
+                String kTitle = kp.path("title").asText("").trim();
+                if (kTitle.isEmpty()) continue;
+                md.append("- 痛点攻坚：").append(shortenForNode(kTitle, 20)).append("\n");
+                featCount++;
+            }
+        }
+        if (featCount == 0) {
+            md.append("- 模块化可扩展架构与精细化权限管控\n");
+            md.append("- PMP 范围/进度/质量全周期治理\n");
+        }
+
+        // 4. 核心价值
+        md.append("## 核心价值\n");
+        int valCount = 0;
+        if (ch2 != null && !ch2.path("valueUnderstanding").asText("").isBlank()) {
+            md.append("- ").append(shortenForNode(ch2.path("valueUnderstanding").asText(""), 26)).append("\n");
+            valCount++;
+        }
+        if (ch4 != null && ch4.path("phases").isArray()) {
+            for (JsonNode ph : ch4.path("phases")) {
+                if (valCount >= 4) break;
+                String pName = ph.path("phase").asText("").trim();
+                String kpi = nonBlank(ph.path("kpiMetrics").asText(""), ph.path("businessOutcome").asText(""));
+                if (kpi == null || kpi.isBlank()) continue;
+                md.append("- ").append(shortenForNode(nonBlank(pName, "阶段产出"), 8))
+                        .append("：").append(shortenForNode(kpi, 22)).append("\n");
+                valCount++;
+            }
+        }
+        if (valCount == 0) {
+            md.append("- 提效率、降错误、减损耗\n");
+            md.append("- 业财数据贯通，支撑持续经营决策\n");
+        }
+
+        // 5. 落地与评估要点
+        md.append("## 落地与评估要点\n");
+        int evalCount = 0;
+        if (schedule != null && schedule.isArray() && !schedule.isEmpty()) {
+            BigDecimal totalDays = BigDecimal.ZERO;
+            for (JsonNode s : schedule) {
+                totalDays = totalDays.add(parsePositive(s.path("durationDays"), BigDecimal.ZERO));
+            }
+            md.append("- 实施节奏：").append(schedule.size()).append(" 个里程碑阶段");
+            if (totalDays.compareTo(BigDecimal.ZERO) > 0) {
+                md.append("（约 ").append(totalDays.stripTrailingZeros().toPlainString()).append(" 天）");
+            }
+            md.append("\n");
+            evalCount++;
+        }
+        if (ch5 != null && !ch5.path("deliveryBoundary").asText("").isBlank()) {
+            md.append("- 交付边界：").append(shortenForNode(ch5.path("deliveryBoundary").asText(""), 22)).append("\n");
+            evalCount++;
+        }
+        if (ch5 != null && !ch5.path("pmpGovernance").asText("").isBlank()) {
+            md.append("- 项目治理：").append(shortenForNode(ch5.path("pmpGovernance").asText(""), 22)).append("\n");
+            evalCount++;
+        }
+        if (evalCount == 0) {
+            md.append("- 重点关注主数据整理、接口对接与分期验收\n");
+        }
+
+        return md.toString().trim();
+    }
+
+    private static String shortenForNode(String text, int maxChars) {
+        if (text == null) return "";
+        String single = text.replaceAll("[\\r\\n]+", " ").replaceAll("\\s+", " ").trim();
+        // 优先在句号/分号处截断，保持语义自然
+        if (single.length() > maxChars) {
+            int punc = -1;
+            for (int i = Math.min(maxChars, single.length()) - 1; i >= Math.max(6, maxChars / 2); i--) {
+                char c = single.charAt(i);
+                if (c == '。' || c == '；' || c == ';' || c == '，' || c == ',') {
+                    punc = i;
+                    break;
+                }
+            }
+            if (punc > 0) return single.substring(0, punc).trim();
+            return single.substring(0, maxChars).trim() + "…";
+        }
+        return single;
     }
 
     private ObjectNode normalizeInternalSpec(JsonNode r) {
@@ -961,7 +1211,8 @@ public class ProposalService {
                   "ch3_requirements": {"summary": "", "keyPainPoints": [], "requirementGroups": []},
                   "ch4_roadmap": {"overallStrategy": "", "phases": []},
                   "ch5_solution_client": {"overview": "", "softwareArchitecture": "", "businessFlow": "", "softwareModules": [], "hardwarePlan": [], "deliveryBoundary": "", "pmpGovernance": ""},
-                  "ch5_solution_internal": {"technicalArchitecture": "", "dataModelDesign": "", "coreAlgorithmsAndRules": "", "apiAndIntegrationSpec": "", "hardwareProtocols": "", "deploymentTopology": "", "wbsWorkPackages": "", "devRisksAndMitigations": ""}
+                  "ch5_solution_internal": {"technicalArchitecture": "", "dataModelDesign": "", "coreAlgorithmsAndRules": "", "apiAndIntegrationSpec": "", "hardwareProtocols": "", "deploymentTopology": "", "wbsWorkPackages": "", "devRisksAndMitigations": ""},
+                  "mindmapMarkdown": ""
                 }
                 """;
     }

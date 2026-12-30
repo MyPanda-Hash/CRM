@@ -1,4 +1,10 @@
 /** 浏览器侧下载、文件名解析与六大模块双版本 A4 打印/PDF 渲染。 */
+import {
+  buildMindmapFromProposal,
+  buildStandaloneSvg,
+  layoutMindmapTree,
+  parseMindmapMarkdown
+} from '@/utils/mindmap'
 
 export function saveBlob(blob, filename) {
   const url = URL.createObjectURL(blob)
@@ -175,6 +181,22 @@ export function printProposalDocument(proposal, clientName, audience = 'client')
     ${blockIf('研发实施风险与对策', ch5i.devRisksAndMitigations)}
   ` : ''
 
+  const mindmapMd =
+    (sec.mindmapMarkdown && String(sec.mindmapMarkdown).trim()) ||
+    buildMindmapFromProposal(proposal, sec, items, schedule)
+  const mindmapSvg = mindmapMd
+    ? buildStandaloneSvg(
+        layoutMindmapTree(parseMindmapMarkdown(mindmapMd, proposal.title || '方案全景结构图'), new Set(), {
+          padX: 28,
+          padY: 22,
+          rowGap: 8,
+          branchGap: 16,
+          maxLeafWidth: 420
+        }),
+        { background: '#ffffff', title: proposal.title || '方案全景结构图' }
+      )
+    : ''
+
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -196,6 +218,8 @@ export function printProposalDocument(proposal, clientName, audience = 'client')
     .kpi-label { font-size: 11px; color: #8c8c8c; display: block; }
     .kpi-val { font-size: 14.5px; font-weight: 700; color: #001529; font-variant-numeric: tabular-nums; }
     .kpi-val.primary { color: #1677ff; }
+    .mindmap-box { border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px; margin: 8px 0 18px; background: #ffffff; break-inside: avoid; }
+    .mindmap-box svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
     h2 { font-size: 15px; color: #001529; border-left: 4px solid #1677ff; padding-left: 9px; margin: 20px 0 9px; }
     h2.internal { border-left-color: #cf1322; color: #a8071a; }
     h3 { font-size: 13px; color: #1f2329; margin: 12px 0 5px; }
@@ -246,6 +270,8 @@ export function printProposalDocument(proposal, clientName, audience = 'client')
       <div class="kpi-item"><span class="kpi-label">预估总工期</span><span class="kpi-val">${escHtml(proposal.totalDays || 0)} 人日</span></div>
       <div class="kpi-item"><span class="kpi-label">最终含税报价</span><span class="kpi-val primary">${cur}${fmtMoney(proposal.totalAmount)}</span></div>
     </div>
+
+    ${mindmapSvg ? `<h2>方案全景结构图</h2><div class="mindmap-box">${mindmapSvg}</div>` : ''}
 
     ${(ch1.industryBackground || ch1.clientBackground || proposal.background) ? `
       <h2>一、客户背景与行业背景</h2>

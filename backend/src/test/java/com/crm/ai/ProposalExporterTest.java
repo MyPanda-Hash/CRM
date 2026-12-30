@@ -95,4 +95,46 @@ class ProposalExporterTest {
                 """);
         return p;
     }
+
+    @Test
+    void exportsAndEscapesMindmapAndBuildsDeterministicFallback() throws Exception {
+        Client client = new Client();
+        client.setName("生鲜供应链测试");
+        Proposal p = sampleProposal();
+
+        // Fallback mindmap generation from existing sections
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        String fallback = ProposalService.buildFallbackMindmap(
+                p.getTitle(),
+                mapper.readTree(p.getSectionsJson()),
+                mapper.readTree(p.getPricingItemsJson()),
+                mapper.readTree(p.getScheduleJson()));
+        assertTrue(fallback.startsWith("# MES 一期实施方案"), fallback);
+        assertTrue(fallback.contains("## 定位"), fallback);
+        assertTrue(fallback.contains("## 核心业务闭环"), fallback);
+        assertTrue(fallback.contains("## 特色能力"), fallback);
+        assertTrue(fallback.contains("## 核心价值"), fallback);
+        assertTrue(fallback.contains("## 落地与评估要点"), fallback);
+        assertTrue(fallback.contains("APS 排程"), fallback);
+
+        // Normalize strips markdown code fences
+        String normalized = ProposalService.normalizeMindmapMarkdown("```markdown\n## 定位\n- 垂直方案\n```", "MES 方案");
+        assertTrue(normalized.startsWith("# MES 方案\n## 定位"), normalized);
+        assertFalse(normalized.contains("```"), normalized);
+
+        // Export includes mindmap and escapes HTML safely
+        com.fasterxml.jackson.databind.node.ObjectNode sec =
+                (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(p.getSectionsJson());
+        sec.put("mindmapMarkdown", "# 方案全景\n## 定位\n- 垂直 SaaS <img onerror=alert(1)>");
+        p.setSectionsJson(mapper.writeValueAsString(sec));
+
+        String md = ProposalExporter.toMarkdown(p, client, "client");
+        assertTrue(md.contains("方案全景结构图"), md);
+        assertTrue(md.contains("```markmap"), md);
+
+        String doc = ProposalExporter.toWordHtml(p, client, "client");
+        assertTrue(doc.contains("方案全景结构图"), doc);
+        assertFalse(doc.contains("<img onerror"), doc);
+        assertTrue(doc.contains("&lt;img onerror=alert(1)&gt;"), doc);
+    }
 }

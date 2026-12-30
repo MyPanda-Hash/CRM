@@ -251,6 +251,7 @@ export const proposalApi = {
   generate: (payload) => http.post('/proposals/generate', payload, { timeout: 240000 }),
   generateInternalSpec: (id) => http.post(`/proposals/${id}/generate-internal-spec`, null, { timeout: 180000 }),
   generatePpt: (id) => http.post(`/proposals/${id}/generate-ppt`, null, { timeout: 180000 }),
+  generateMindmap: (id) => http.post(`/proposals/${id}/generate-mindmap`, null, { timeout: 180000 }),
   save: (id, payload) => http.put(`/proposals/${id}`, payload),
   cloneVersion: (id, title) => http.post(`/proposals/${id}/clone`, title ? { title } : {}),
   remove: (id) => http.delete(`/proposals/${id}`),

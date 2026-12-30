@@ -4,7 +4,9 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { proposalApi, proposalTemplateApi } from '@/api'
 import { filenameFromResponse, printProposalDocument, saveBlob } from '@/utils/download'
+import { buildMindmapFromProposal } from '@/utils/mindmap'
 import ProposalPptDeckPanel from '@/components/ProposalPptDeckPanel.vue'
+import ProposalMindmapPanel from '@/components/ProposalMindmapPanel.vue'
 
 const props = defineProps({
   clientId: { type: Number, required: true },
@@ -40,7 +42,7 @@ const versions = ref([])
 const loading = ref(false)
 const activeId = ref(null)
 
-// 视图切换：client（客户交流版） | internal（内部交流版） | ppt（同步 PPT 汇报稿）
+// 视图切换：client（客户交流版） | mindmap（方案结构图） | internal（内部交流版） | ppt（同步 PPT 汇报稿）
 const viewMode = ref('client')
 const costFilter = ref('') // '' | SOFTWARE | HARDWARE | SERVICE
 
@@ -57,6 +59,7 @@ const cloning = ref(false)
 const exporting = ref(false)
 const syncingInternal = ref(false)
 const syncingPpt = ref(false)
+const syncingMindmap = ref(false)
 
 // AI 撰写方案弹窗
 const genDialog = ref(false)
@@ -70,7 +73,8 @@ const genForm = ref({
   taxRate: 6,
   extraInstructions: '',
   includeInternalSpec: true,
-  includePpt: true
+  includePpt: true,
+  includeMindmap: true
 })
 
 // 一键生成合同草稿弹窗
@@ -109,7 +113,8 @@ function emptySections() {
       deploymentTopology: '',
       wbsWorkPackages: '',
       devRisksAndMitigations: ''
-    }
+    },
+    mindmapMarkdown: ''
   }
 }
 
@@ -200,7 +205,8 @@ function bindProposal(p) {
       softwareModules: Array.isArray(parsedSec.ch5_solution_client?.softwareModules) ? parsedSec.ch5_solution_client.softwareModules : [],
       hardwarePlan: Array.isArray(parsedSec.ch5_solution_client?.hardwarePlan) ? parsedSec.ch5_solution_client.hardwarePlan : []
     },
-    ch5_solution_internal: { ...base.ch5_solution_internal, ...(parsedSec.ch5_solution_internal || {}) }
+    ch5_solution_internal: { ...base.ch5_solution_internal, ...(parsedSec.ch5_solution_internal || {}) },
+    mindmapMarkdown: typeof parsedSec.mindmapMarkdown === 'string' ? parsedSec.mindmapMarkdown : ''
   }
   if (!sections.value.ch1_background.clientBackground && p.background) {
     sections.value.ch1_background.clientBackground = p.background
@@ -346,6 +352,12 @@ const hasInternalSpec = computed(() => {
   return Object.values(i).some((v) => v && String(v).trim().length > 0)
 })
 
+const hasAiMindmap = computed(() => Boolean(sections.value?.mindmapMarkdown?.trim()))
+
+const fallbackMindmap = computed(() =>
+  form.value ? buildMindmapFromProposal(form.value, sections.value, pricingItems.value, schedule.value) : ''
+)
+
 // ===== AI 生成弹窗 =====
 async function openGenerateDialog(customReqIds = null) {
   await loadTemplates()
@@ -364,7 +376,8 @@ async function openGenerateDialog(customReqIds = null) {
     taxRate: Number(defTpl?.defaultTaxRate ?? 6),
     extraInstructions: '',
     includeInternalSpec: true,
-    includePpt: true
+    includePpt: true,
+    includeMindmap: true
   }
   genDialog.value = true
 }
@@ -395,11 +408,12 @@ async function runGenerate() {
       taxRate: genForm.value.taxRate,
       extraInstructions: genForm.value.extraInstructions,
       includeInternalSpec: genForm.value.includeInternalSpec,
-      includePpt: genForm.value.includePpt
+      includePpt: genForm.value.includePpt,
+      includeMindmap: genForm.value.includeMindmap
     })
     genDialog.value = false
     await loadVersions(created.id)
-    ElMessage.success(`AI 已按模板生成六大模块方案 V${created.version}（含客户交流版、内部交流版与同步 PPT）`)
+    ElMessage.success(`AI 已生成六大模块方案 V${created.version}（含客户交流版、方案结构图、内部交流版与同步 PPT）`)
   } catch (e) {
     ElMessage.error(e.message)
   } finally {
@@ -439,7 +453,7 @@ async function createBlankProposal() {
   }
 }
 
-// ===== 保存 / 另存版本 / 单独刷新内部规格或 PPT =====
+// ===== 保存 / 另存版本 / 单独刷新内部规格、PPT 或结构图 =====
 function buildSavePayload() {
   const normalizedItems = pricingItems.value.map((it, idx) => ({
     ...it,
@@ -514,6 +528,21 @@ async function regeneratePpt() {
     ElMessage.error(e.message)
   } finally {
     syncingPpt.value = false
+  }
+}
+
+async function regenerateMindmap() {
+  if (!form.value?.id) return
+  syncingMindmap.value = true
+  try {
+    await saveCurrent(true)
+    const updated = await proposalApi.generateMindmap(form.value.id)
+    await loadVersions(updated.id)
+    ElMessage.success('已由 AI 按最新方案重新生成全景结构图')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    syncingMindmap.value = false
   }
 }
 
@@ -785,7 +814,7 @@ function statusLabel(s) {
 
     <!-- 方案编辑区 -->
     <template v-if="form">
-      <!-- 三视角切换栏：客户交流版 / 内部交流版 / PPT 汇报演示稿 -->
+      <!-- 四视角切换栏：客户交流版 / 方案结构图 / 内部交流版 / PPT 汇报演示稿 -->
       <div class="mode-bar" role="tablist" aria-label="方案输出视角切换">
         <button
           type="button"
@@ -797,6 +826,17 @@ function statusLabel(s) {
         >
           <strong>客户交流版（六大模块）</strong>
           <span>面向客户汇报、软硬件分列报价与 PMP 排期</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="mode-btn"
+          :class="{ active: viewMode === 'mindmap' }"
+          :aria-selected="viewMode === 'mindmap'"
+          @click="viewMode = 'mindmap'"
+        >
+          <strong>方案结构图（思维导图）</strong>
+          <span>{{ hasAiMindmap ? '已由 AI 生成：支持预览/代码切换与导出图' : '已按方案自动提炼：支持编辑与导出高清图' }}</span>
         </button>
         <button
           type="button"
@@ -882,6 +922,20 @@ function statusLabel(s) {
 
       <!-- ==================== 视角 1：客户交流版（PMP 六大模块） ==================== -->
       <template v-if="viewMode === 'client'">
+        <!-- 方案全景结构图（紧凑直出预览，点击右上角可进入全屏结构图工作室） -->
+        <ProposalMindmapPanel
+          v-model="sections.mindmapMarkdown"
+          :fallback-markdown="fallbackMindmap"
+          :proposal-title="form.title"
+          :compact="true"
+          :regenerating="syncingMindmap"
+          :saving="saving"
+          :ai-enabled="aiEnabled"
+          @regenerate="regenerateMindmap"
+          @save="saveCurrent(false)"
+          @open-full="viewMode = 'mindmap'"
+        />
+
         <!-- 基础元信息 + 一、客户背景与行业背景 -->
         <section class="card">
           <div class="sec-head">
@@ -1358,7 +1412,21 @@ function statusLabel(s) {
         </div>
       </section>
 
-      <!-- ==================== 视角 3：同步 PPT 汇报演示稿 ==================== -->
+      <!-- ==================== 视角 2（独立全尺寸）：方案结构图（思维导图） ==================== -->
+      <ProposalMindmapPanel
+        v-if="viewMode === 'mindmap'"
+        v-model="sections.mindmapMarkdown"
+        :fallback-markdown="fallbackMindmap"
+        :proposal-title="form.title"
+        :compact="false"
+        :regenerating="syncingMindmap"
+        :saving="saving"
+        :ai-enabled="aiEnabled"
+        @regenerate="regenerateMindmap"
+        @save="saveCurrent(false)"
+      />
+
+      <!-- ==================== 视角 4：同步 PPT 汇报演示稿 ==================== -->
       <ProposalPptDeckPanel
         v-if="viewMode === 'ppt'"
         v-model:slides="pptSlides"
@@ -1377,7 +1445,7 @@ function statusLabel(s) {
     </template>
 
     <!-- AI 撰写新方案弹窗（支持选模板 + 勾选同步输出） -->
-    <el-dialog v-model="genDialog" title="AI 按 PMP 模板撰写方案（双版本 + 同步 PPT）" width="720px" top="5vh">
+    <el-dialog v-model="genDialog" title="AI 按 PMP 模板撰写方案（双版本 + 结构图 + PPT）" width="720px" top="5vh">
       <el-form label-position="top">
         <div class="grid-2">
           <el-form-item label="选用方案模板">
@@ -1410,6 +1478,7 @@ function statusLabel(s) {
           </el-form-item>
           <el-form-item label="同步输出选项">
             <div class="sync-checks">
+              <el-checkbox v-model="genForm.includeMindmap">同步生成方案全景结构图</el-checkbox>
               <el-checkbox v-model="genForm.includeInternalSpec">同步生成内部交流版（技术细则）</el-checkbox>
               <el-checkbox v-model="genForm.includePpt">同步生成汇报 PPT 大纲</el-checkbox>
             </div>
@@ -1444,7 +1513,7 @@ function statusLabel(s) {
       <template #footer>
         <el-button @click="genDialog = false">取消</el-button>
         <el-button type="primary" :loading="generating" :disabled="!genForm.requirementIds.length" @click="runGenerate">
-          {{ generating ? 'AI 正在生成六大模块方案、内部规格与 PPT（约 20-50 秒）…' : '开始撰写全套方案' }}
+          {{ generating ? 'AI 正在生成六大模块方案、结构图、内部规格与 PPT（约 20-50 秒）…' : '开始撰写全套方案' }}
         </el-button>
       </template>
     </el-dialog>
@@ -1506,7 +1575,7 @@ function statusLabel(s) {
 }
 .vb-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-.mode-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.mode-bar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .mode-btn {
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
   background: #fff; border: 1px solid var(--ant-border-secondary); border-radius: var(--radius);
@@ -1638,6 +1707,7 @@ function statusLabel(s) {
 
 @media (max-width: 1240px) {
   .kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .mode-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 820px) {
   .kpi-strip, .mode-bar, .grid-2, .gen-grid { grid-template-columns: minmax(0, 1fr); }

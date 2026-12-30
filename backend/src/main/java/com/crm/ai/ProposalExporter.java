@@ -65,6 +65,13 @@ public final class ProposalExporter {
         }
         sb.append("\n");
 
+        // 方案全景结构图（思维导图大纲）
+        String mindmapMd = sec.path("mindmapMarkdown").asText("").trim();
+        if (!mindmapMd.isEmpty()) {
+            sb.append("## 方案全景结构图（思维导图大纲）\n\n");
+            sb.append("```markmap\n").append(mindmapMd).append("\n```\n\n");
+        }
+
         // 一、客户背景与行业背景
         JsonNode ch1 = sec.path("ch1_background");
         if (hasAnyText(ch1, "clientBackground", "industryBackground") || !orEmpty(p.getBackground()).isBlank()) {
@@ -366,6 +373,12 @@ public final class ProposalExporter {
                 .append("<td><span class=\"kpi-label\">预估总工期</span><span class=\"kpi-val\">").append(esc(fmtDays(p.getTotalDays()))).append(" 人日</span></td>")
                 .append("<td><span class=\"kpi-label\">最终含税报价</span><span class=\"kpi-val primary\">").append(esc(cur + fmtMoney(p.getTotalAmount()))).append("</span></td>")
                 .append("</tr></table>\n");
+
+        // 方案全景结构图（思维导图大纲）
+        String mindmapMd = sec.path("mindmapMarkdown").asText("").trim();
+        if (!mindmapMd.isEmpty()) {
+            appendMindmapHtml(html, mindmapMd);
+        }
 
         // 一、客户背景与行业背景
         JsonNode ch1 = sec.path("ch1_background");
@@ -709,6 +722,43 @@ public final class ProposalExporter {
                 .replace(">", "&gt;")
                 .replace("\"", "&quot;")
                 .replace("'", "&#39;");
+    }
+
+    private static void appendMindmapHtml(StringBuilder html, String mindmapMd) {
+        String[] palette = {"#2563eb", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"};
+        html.append("<h2>方案全景结构图（思维导图大纲）</h2>\n");
+        html.append("<div class=\"box\" style=\"background:#ffffff;border:1px solid #e5e7eb;\">\n");
+        int branchIdx = -1;
+        boolean ulOpen = false;
+        for (String rawLine : mindmapMd.replace("\r\n", "\n").split("\n")) {
+            String t = rawLine.trim();
+            if (t.isEmpty()) continue;
+            if (t.startsWith("# ")) {
+                if (ulOpen) { html.append("</ul>\n"); ulOpen = false; }
+                html.append("<div style=\"font-size:11.5pt;font-weight:bold;color:#001529;margin-bottom:6pt;\">")
+                        .append(esc(t.substring(2).trim())).append("</div>\n");
+            } else if (t.startsWith("## ")) {
+                if (ulOpen) { html.append("</ul>\n"); ulOpen = false; }
+                branchIdx++;
+                String color = palette[branchIdx % palette.length];
+                html.append("<div style=\"margin-top:7pt;padding-left:7pt;border-left:3pt solid ").append(color)
+                        .append(";font-weight:bold;color:").append(color).append(";\">")
+                        .append(esc(t.substring(3).trim())).append("</div>\n");
+                html.append("<ul style=\"margin:3pt 0 6pt 18pt;padding:0;\">\n");
+                ulOpen = true;
+            } else {
+                if (!ulOpen) {
+                    html.append("<ul style=\"margin:3pt 0 6pt 18pt;padding:0;\">\n");
+                    ulOpen = true;
+                }
+                String text = t.replaceFirst("^(#{3,6}\\s+|[-*+]\\s+|\\d+\\.\\s+)", "").trim();
+                if (!text.isEmpty()) {
+                    html.append("<li style=\"margin:2pt 0;\">").append(esc(text)).append("</li>\n");
+                }
+            }
+        }
+        if (ulOpen) html.append("</ul>\n");
+        html.append("</div>\n");
     }
 
     private static String escMultiline(String s) {
