@@ -7,6 +7,7 @@ import { filenameFromResponse, printProposalDocument, saveBlob } from '@/utils/d
 import { buildMindmapFromProposal } from '@/utils/mindmap'
 import ProposalPptDeckPanel from '@/components/ProposalPptDeckPanel.vue'
 import ProposalMindmapPanel from '@/components/ProposalMindmapPanel.vue'
+import ProposalA4DocumentPanel from '@/components/ProposalA4DocumentPanel.vue'
 
 const props = defineProps({
   clientId: { type: Number, required: true },
@@ -42,8 +43,10 @@ const versions = ref([])
 const loading = ref(false)
 const activeId = ref(null)
 
-// 视图切换：client（客户交流版） | mindmap（方案结构图） | internal（内部交流版） | ppt（同步 PPT 汇报稿）
-const viewMode = ref('client')
+// 视图切换：a4（A4 多页在线预览与纸面编辑） | form（结构化表单精编） | mindmap（方案结构图） | ppt（同步 PPT 汇报稿）
+const viewMode = ref('a4')
+// 结构化表单子口径：client（客户交流版） | internal（内部交流版）
+const formAudience = ref('client')
 const costFilter = ref('') // '' | SOFTWARE | HARDWARE | SERVICE
 
 // 当前方案状态
@@ -815,18 +818,29 @@ function statusLabel(s) {
 
     <!-- 方案编辑区 -->
     <template v-if="form">
-      <!-- 四视角切换栏：客户交流版 / 方案结构图 / 内部交流版 / PPT 汇报演示稿 -->
+      <!-- 四视角切换栏：A4 方案文档 / 结构化表单 / 方案结构图 / PPT 汇报演示稿 -->
       <div class="mode-bar" role="tablist" aria-label="方案输出视角切换">
         <button
           type="button"
           role="tab"
           class="mode-btn"
-          :class="{ active: viewMode === 'client' }"
-          :aria-selected="viewMode === 'client'"
-          @click="viewMode = 'client'"
+          :class="{ active: viewMode === 'a4' }"
+          :aria-selected="viewMode === 'a4'"
+          @click="viewMode = 'a4'"
         >
-          <strong>客户交流版（六大模块）</strong>
-          <span>面向客户汇报、软硬件分列报价与 PMP 排期</span>
+          <strong>A4 方案文档（预览与直编）</strong>
+          <span>标准 A4 多页排布 · 客户/内部双版切换与纸面调整</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="mode-btn"
+          :class="{ active: viewMode === 'form' }"
+          :aria-selected="viewMode === 'form'"
+          @click="viewMode = 'form'"
+        >
+          <strong>结构化表单（精细录入）</strong>
+          <span>按章节逐项精编客户交流版 / 内部技术规格与报价明细</span>
         </button>
         <button
           type="button"
@@ -842,17 +856,6 @@ function statusLabel(s) {
         <button
           type="button"
           role="tab"
-          class="mode-btn internal-tab"
-          :class="{ active: viewMode === 'internal' }"
-          :aria-selected="viewMode === 'internal'"
-          @click="viewMode = 'internal'"
-        >
-          <strong>内部交流版（技术架构与开发规格）</strong>
-          <span>{{ hasInternalSpec ? '已生成：库表、算法、接口契约与 WBS' : '待生成：点击可由 AI 补全内部技术规格' }}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
           class="mode-btn"
           :class="{ active: viewMode === 'ppt' }"
           :aria-selected="viewMode === 'ppt'"
@@ -863,66 +866,116 @@ function statusLabel(s) {
         </button>
       </div>
 
-      <!-- 汇总 KPI 栏（软/硬/服分列 + 税率 + 含税总报价） -->
-      <div class="kpi-strip">
-        <div class="kpi-card">
-          <span class="kpi-label">软件定制开发</span>
-          <strong class="kpi-val num">¥{{ fmtMoney(totals.softwareSubtotal) }}</strong>
+      <!-- ==================== 视角 1（默认）：标准 A4 多页在线预览与纸面编辑 ==================== -->
+      <ProposalA4DocumentPanel
+        v-if="viewMode === 'a4'"
+        :form="form"
+        :sections="sections"
+        :pricing-items="pricingItems"
+        :schedule="schedule"
+        :notes="notes"
+        :totals="totals"
+        :client-name="clientName"
+        :saving="saving"
+        :exporting="exporting"
+        :ai-enabled="aiEnabled"
+        :syncing-internal="syncingInternal"
+        :syncing-mindmap="syncingMindmap"
+        @save="saveCurrent(false)"
+        @export="handleExport"
+        @regenerate-internal="regenerateInternalSpec"
+        @regenerate-mindmap="regenerateMindmap"
+        @open-mindmap="viewMode = 'mindmap'"
+      />
+
+      <!-- ==================== 视角 2：结构化表单精编（客户交流版 / 内部交流版） ==================== -->
+      <template v-if="viewMode === 'form'">
+        <!-- 客户/内部子口径切换条 -->
+        <div class="form-audience-bar">
+          <div class="fa-tabs" role="tablist" aria-label="表单编辑口径">
+            <button
+              type="button"
+              role="tab"
+              class="fa-tab"
+              :class="{ active: formAudience === 'client' }"
+              :aria-selected="formAudience === 'client'"
+              @click="formAudience = 'client'"
+            >客户交流版（六大模块与报价）</button>
+            <button
+              type="button"
+              role="tab"
+              class="fa-tab internal"
+              :class="{ active: formAudience === 'internal' }"
+              :aria-selected="formAudience === 'internal'"
+              @click="formAudience = 'internal'"
+            >内部交流版（{{ hasInternalSpec ? '已生成技术规格' : '待补全技术规格' }}）</button>
+          </div>
+          <el-button size="small" plain type="primary" @click="viewMode = 'a4'">
+            回到 A4 多页预览 →
+          </el-button>
         </div>
-        <div class="kpi-card">
-          <span class="kpi-label">硬件设备集成</span>
-          <strong class="kpi-val num">¥{{ fmtMoney(totals.hardwareSubtotal) }}</strong>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">实施部署服务</span>
-          <strong class="kpi-val num">¥{{ fmtMoney(totals.serviceSubtotal) }}</strong>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">整单优惠（¥）· 预估 {{ totals.totalDays }} 人日</span>
-          <el-input-number
-            v-model="form.discountAmount"
-            size="small"
-            :min="0"
-            :max="totals.subtotalAmount"
-            :step="500"
-            :precision="2"
-            controls-position="right"
-            style="width: 100%"
-          />
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">税率（%） · 税额 ¥{{ fmtMoney(totals.taxAmount) }}</span>
-          <div class="tax-row">
+
+        <!-- 汇总 KPI 栏（软/硬/服分列 + 税率 + 含税总报价） -->
+        <div class="kpi-strip">
+          <div class="kpi-card">
+            <span class="kpi-label">软件定制开发</span>
+            <strong class="kpi-val num">¥{{ fmtMoney(totals.softwareSubtotal) }}</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">硬件设备集成</span>
+            <strong class="kpi-val num">¥{{ fmtMoney(totals.hardwareSubtotal) }}</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">实施部署服务</span>
+            <strong class="kpi-val num">¥{{ fmtMoney(totals.serviceSubtotal) }}</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">整单优惠（¥）· 预估 {{ totals.totalDays }} 人日</span>
             <el-input-number
-              v-model="form.taxRate"
+              v-model="form.discountAmount"
               size="small"
               :min="0"
-              :max="50"
-              :step="1"
-              :precision="1"
+              :max="totals.subtotalAmount"
+              :step="500"
+              :precision="2"
               controls-position="right"
-              style="width: 88px"
+              style="width: 100%"
             />
-            <div class="tax-presets">
-              <button
-                v-for="r in TAX_PRESETS"
-                :key="r"
-                type="button"
-                class="tax-chip"
-                :class="{ active: Number(form.taxRate) === r }"
-                @click="form.taxRate = r"
-              >{{ r }}%</button>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">税率（%） · 税额 ¥{{ fmtMoney(totals.taxAmount) }}</span>
+            <div class="tax-row">
+              <el-input-number
+                v-model="form.taxRate"
+                size="small"
+                :min="0"
+                :max="50"
+                :step="1"
+                :precision="1"
+                controls-position="right"
+                style="width: 88px"
+              />
+              <div class="tax-presets">
+                <button
+                  v-for="r in TAX_PRESETS"
+                  :key="r"
+                  type="button"
+                  class="tax-chip"
+                  :class="{ active: Number(form.taxRate) === r }"
+                  @click="form.taxRate = r"
+                >{{ r }}%</button>
+              </div>
             </div>
           </div>
+          <div class="kpi-card kpi-total">
+            <span class="kpi-label">最终含税总报价</span>
+            <strong class="kpi-val num">¥{{ fmtMoney(totals.totalAmount) }}</strong>
+          </div>
         </div>
-        <div class="kpi-card kpi-total">
-          <span class="kpi-label">最终含税总报价</span>
-          <strong class="kpi-val num">¥{{ fmtMoney(totals.totalAmount) }}</strong>
-        </div>
-      </div>
+      </template>
 
-      <!-- ==================== 视角 1：客户交流版（PMP 六大模块） ==================== -->
-      <template v-if="viewMode === 'client'">
+      <!-- 表单子视角：客户交流版（PMP 六大模块） -->
+      <template v-if="viewMode === 'form' && formAudience === 'client'">
         <!-- 方案全景结构图（紧凑直出预览，点击右上角可进入全屏结构图工作室） -->
         <ProposalMindmapPanel
           v-model="sections.mindmapMarkdown"
@@ -1082,7 +1135,7 @@ function statusLabel(s) {
               <h3>五、详细方案说明（开发规格说明书框架 · 软件 / 硬件）</h3>
               <p class="sub-hint">清晰展示模块能力、硬件集成与验收边界（完整底层实现细则见上方「内部交流版」）</p>
             </div>
-            <el-button size="small" plain type="primary" @click="viewMode = 'internal'">
+            <el-button size="small" plain type="primary" @click="formAudience = 'internal'">
               切换查看内部交流版 →
             </el-button>
           </div>
@@ -1353,8 +1406,8 @@ function statusLabel(s) {
         </section>
       </template>
 
-      <!-- ==================== 视角 2：内部交流版（技术架构与研发交付细则） ==================== -->
-      <section v-if="viewMode === 'internal'" class="card internal-card">
+      <!-- 表单子视角：内部交流版（技术架构与研发交付细则） -->
+      <section v-if="viewMode === 'form' && formAudience === 'internal'" class="card internal-card">
         <div class="secret-banner">
           <div>
             <strong>内部交流版（技术架构与研发交付细则）</strong>
@@ -1569,6 +1622,24 @@ function statusLabel(s) {
 .mode-btn.active strong { color: var(--ant-primary-active); }
 .mode-btn.internal-tab.active { border-color: #ff4d4f; background: #fff2f0; }
 .mode-btn.internal-tab.active strong { color: #a8071a; }
+
+.form-audience-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  background: var(--ant-bg-container); border: 1px solid var(--ant-border-secondary);
+  border-radius: var(--radius); padding: 8px 12px;
+}
+.fa-tabs {
+  display: inline-flex; background: #f3f4f6; border-radius: 7px; padding: 2px; gap: 2px;
+}
+.fa-tab {
+  border: 0; background: transparent; padding: 5px 12px; border-radius: 5px;
+  font-size: 12.5px; font-weight: 500; color: var(--ant-text-secondary); cursor: pointer;
+}
+.fa-tab:hover { color: var(--ant-text); }
+.fa-tab.active {
+  background: #ffffff; color: var(--ant-primary-active); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.fa-tab.internal.active { background: #fff2f0; color: #a8071a; }
 
 .empty-card { padding: 36px 16px; }
 .empty-btns { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
